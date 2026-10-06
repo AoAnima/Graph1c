@@ -1,0 +1,9 @@
+# Данные SurrealDB — производный артефакт, пересобирается из выгрузки
+data/
+surrealdb/data/
+surrealdb/*.log
+surrealdb/*.err
+
+# Бинарник сервера и базы не в репозитории
+*.db
+*.exe
