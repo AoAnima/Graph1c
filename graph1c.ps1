@@ -114,7 +114,7 @@ graph1c — цели
     # Веб-панель: блокирующий вызов, она живёт, пока открыта вкладка.
     'web' {
         СобратьWeb
-        & $web -addr $Addr -user $User -pass $Pass -ns $Namespace -db $Database -cfg $Cfg -listen $Listen
+        & $web -addr $Addr -user $User -pass $Pass -ns $Namespace -db $Database -listen $Listen
     }
 
     'web-build' { СобратьWeb }

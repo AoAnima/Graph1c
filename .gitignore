@@ -2,7 +2,6 @@
 data/
 surrealdb/data/
 surrealdb/*.log
-surrealdb/*.err
 
 # Бинарник сервера и базы не в репозитории
 *.db
@@ -10,9 +9,5 @@ surrealdb/*.err
 bin/
 
 # Логи прогонов: восстанавливаются повторным запуском
-ingest.out
-ingest.err
-run.out
-run.err
-web.out
-web.err
+*.out
+*.err

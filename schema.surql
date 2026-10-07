@@ -59,6 +59,21 @@ DEFINE FIELD OVERWRITE name ON cfg_ref TYPE string;   -- имя реквизит
 DEFINE INDEX OVERWRITE cfg_ref_in  ON cfg_ref FIELDS in;
 DEFINE INDEX OVERWRITE cfg_ref_out ON cfg_ref FIELDS out;
 
+-- Состав объекта: реквизиты, измерения, ресурсы, табличные части, значения
+-- перечислений. Без этой таблицы карточку объекта нельзя показать из базы —
+-- приходится разбирать XML-выгрузку прямо в веб-сервере, а это сотни
+-- мегабайт и две с половиной секунды на первый запрос. Выгрузка нужна только
+-- при загрузке: она наполняет базу, дальше читают из базы.
+DEFINE TABLE OVERWRITE cfg_member SCHEMAFULL;
+DEFINE FIELD OVERWRITE object  ON cfg_member TYPE record<cfg_object>;
+DEFINE FIELD OVERWRITE kind    ON cfg_member TYPE string;             -- Реквизит | Измерение | Ресурс | ТабличнаяЧасть | ЗначениеПеречисления
+DEFINE FIELD OVERWRITE name    ON cfg_member TYPE string;
+DEFINE FIELD OVERWRITE syn     ON cfg_member TYPE string DEFAULT '';
+DEFINE FIELD OVERWRITE type    ON cfg_member TYPE string DEFAULT '';  -- СправочникСсылка.Валюты
+DEFINE FIELD OVERWRITE comment ON cfg_member TYPE string DEFAULT '';
+DEFINE INDEX OVERWRITE cfg_member_object ON cfg_member FIELDS object;
+DEFINE INDEX OVERWRITE cfg_member_name   ON cfg_member FIELDS name;
+
 -- ──────────────────────────────── Модули и код ──────────────────────────────
 
 -- Один файл .bsl из выгрузки конфигурации.

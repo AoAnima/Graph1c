@@ -84,7 +84,7 @@ web-build:
 	$(GO) build -o $(WEB) $(WEBSRC)
 
 web: web-build
-	$(WEB) -cfg "$(CFG)" -listen $(LISTEN) $(ПОДКЛЮЧЕНИЕ)
+	$(WEB) -listen $(LISTEN) $(ПОДКЛЮЧЕНИЕ)
 
 clean:
 	@if exist bin rmdir /s /q bin
