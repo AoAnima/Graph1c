@@ -57,6 +57,7 @@ type Object struct {
 	Attributes []Member `json:"attributes"`
 	TableParts []Member `json:"table_parts"`
 	EnumValues []Member `json:"enum_values,omitempty"`
+	Forms      []Member `json:"forms,omitempty"`
 
 	// Body — читаемая сводка для полнотекстового поиска.
 	Body string `json:"body"`
@@ -371,6 +372,16 @@ func разобратьОбъект(file string, вид видОбъекта) (*
 				o.TableParts = append(o.TableParts, член(c))
 			case "EnumValue":
 				o.EnumValues = append(o.EnumValues, член(c))
+			case "Form":
+				// Форма объявлена не как Properties, а одним именем:
+				// <Form>ФормаЭлемента</Form>. Поэтому член() здесь не годится —
+				// он ищет Properties и вернул бы пустую запись.
+				if имя := strings.TrimSpace(c.Текст); имя != "" {
+					o.Forms = append(o.Forms, Member{
+						Name: имя,
+						Type: видФормы(file, имя),
+					})
+				}
 			}
 		}
 	}
@@ -395,6 +406,46 @@ func член(el *узел) Member {
 		Type:    русскийТип(props.тип()),
 		Comment: props.текст("Comment"),
 	}
+}
+
+// видФормы читает тип формы из её собственного XML.
+//
+// Форма — не реквизит: у неё отдельный файл рядом с объектом,
+// <Вид>/<Объект>/Forms/<ИмяФормы>.xml, и тип объявлен там же:
+// <FormType>Managed</FormType> или Ordinary.
+//
+// Цена вопроса — 853 маленьких файла на всю конфигурацию, но ответ того стоит:
+// «управляемая» и «обычная» в этой конфигурации ведут себя по-разному, а по
+// имени формы это не угадать. Значение «ФормаСписка» у документов и справочников
+// одно и то же, а тип может различаться.
+//
+// Если файла нет или тип не прочитан, возвращается пустая строка: неизвестное
+// значение честнее выдуманного.
+func видФормы(файлОбъекта, имяФормы string) string {
+	каталог := filepath.Dir(файлОбъекта)
+	основа := strings.TrimSuffix(filepath.Base(файлОбъекта), filepath.Ext(файлОбъекта))
+	путь := filepath.Join(каталог, основа, "Forms", имяФормы+".xml")
+
+	f, err := os.Open(путь)
+	if err != nil {
+		return ""
+	}
+	defer f.Close()
+	корень, err := разобрать(f)
+	if err != nil || корень == nil {
+		return ""
+	}
+	for _, n := range обход(корень) {
+		if n.Имя == "FormType" {
+			switch strings.TrimSpace(n.Текст) {
+			case "Managed":
+				return "Управляемая"
+			case "Ordinary":
+				return "Обычная"
+			}
+		}
+	}
+	return ""
 }
 
 // сводка собирает читаемый текст объекта: он идёт в полнотекстовый индекс и
