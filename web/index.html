@@ -1,0 +1,881 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+<meta charset="utf-8">
+<title>Граф объектов конфигурации 1С — 3D</title>
+<style>
+  :root{
+    --фон:#0b0d12; --панель:rgba(21,25,33,.96); --рамка:#2a3140; --текст:#dfe6f0;
+    --тусклый:#8794a8; --акцент:#4da3ff;
+  }
+  *{box-sizing:border-box}
+  html,body{margin:0;height:100%;overflow:hidden;background:var(--фон);color:var(--текст);
+    font:13px/1.5 "Segoe UI",system-ui,sans-serif}
+  #сцена{display:block;width:100vw;height:100vh}
+  #сцена.тянем{cursor:grabbing}
+  #сцена.над{cursor:grab}
+
+  .панель{position:absolute;background:var(--панель);border:1px solid var(--рамка);
+          border-radius:8px;padding:10px 12px;z-index:10}
+  #слева{left:12px;top:12px;width:min(290px, 25vw);display:flex;flex-direction:column;gap:8px}
+  #справа{right:12px;top:12px;width:min(320px, 25vw);max-height:calc(100vh - 24px);overflow:auto;display:none}
+  #сверху{left:12px;bottom:48px;display:flex;gap:6px;align-items:center}
+  #снизу{left:12px;bottom:12px;font-size:11px;color:var(--тусклый);padding:6px 10px}
+
+  h1{font-size:14px;margin:0;font-weight:600}
+  .подзаголовок{font-size:11px;color:var(--тусклый);margin:2px 0 0}
+  input[type=text],select{width:100%;background:#0d1015;color:var(--текст);
+      border:1px solid var(--рамка);border-radius:5px;padding:6px 8px;font:inherit}
+  input[type=text]:focus,select:focus{outline:none;border-color:var(--акцент)}
+  label{font-size:11px;color:var(--тусклый);display:block;margin-bottom:3px}
+  .строка{display:flex;gap:8px}
+  .строка>*{flex:1}
+  .кнопка{background:#263041;border:1px solid var(--рамка);color:var(--текст);
+      border-radius:5px;padding:6px 10px;cursor:pointer;font:inherit;
+      text-decoration:none;display:inline-block}
+  .кнопка:hover{background:#31405a}
+  #список{max-height:38vh;overflow:auto;margin:0;padding:0;list-style:none}
+  #список li{padding:5px 7px;border-radius:4px;cursor:pointer;display:flex;gap:6px;align-items:baseline}
+  #список li:hover{background:#232c3a}
+  #список .им{font-weight:600}
+  #список .синоним{color:var(--тусклый);font-size:11px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+  .точка{display:inline-block;width:8px;height:8px;border-radius:50%;flex:none}
+  .секция{margin-top:10px}
+  .секция h3{font-size:11px;text-transform:uppercase;letter-spacing:.5px;color:var(--тусклый);
+      margin:0 0 5px;border-bottom:1px solid var(--рамка);padding-bottom:3px}
+  .член{display:flex;gap:6px;padding:2px 0;align-items:baseline}
+  .член .т{color:var(--тусклый);font-size:11px;margin-left:auto;text-align:right}
+  .пусто{color:var(--тусклый);font-style:italic}
+  #легенда{display:flex;flex-wrap:wrap;gap:4px 10px;font-size:11px;max-height:90px;overflow:auto}
+  #легенда span{display:flex;align-items:center;gap:4px}
+</style>
+</head>
+<body>
+
+<canvas id="сцена"></canvas>
+
+<div class="панель" id="слева">
+  <div>
+    <h1>Граф объектов конфигурации</h1>
+    <p class="подзаголовок" id="сводка">загрузка…</p>
+  </div>
+  <div>
+    <label>Поиск объекта</label>
+    <input type="text" id="поиск" placeholder="например: РеализацияТоваровУслуг" autocomplete="off">
+  </div>
+  <div class="строка">
+    <div>
+      <label>Вид объекта</label>
+      <select id="вид"><option value="">все</option></select>
+    </div>
+    <div>
+      <label>Глубина</label>
+      <select id="глубина">
+        <option value="1">1 — прямые</option>
+        <option value="2">2 — с соседями</option>
+        <option value="3">3 — глубже</option>
+      </select>
+    </div>
+  </div>
+  <ul id="список"></ul>
+  <div id="легенда"></div>
+</div>
+
+<div class="панель" id="справа">
+  <div class="строка" style="margin-bottom:8px">
+    <strong id="зголовок" style="flex:1;font-size:13px"></strong>
+    <button class="кнопка" id="закрыть">✕</button>
+  </div>
+  <div id="состав"></div>
+</div>
+
+<div class="панель" id="сверху">
+  <button class="кнопка" id="сброс">встать на место</button>
+  <button class="кнопка" id="фокус">к выбранному</button>
+  <button class="кнопка" id="вперед">вид с торца</button>
+  <button class="кнопка" id="сбоку">вид сбоку</button>
+  <button class="кнопка" id="перевернуть" title="Перейти на другую полусферу">перевернуть вид</button>
+  <a class="кнопка" href="/flat.html">canvas 2D</a>  <a class="кнопка" href="/flat_dom.html">DOM 2D</a>
+  <span id="углы" style="font:11px 'Segoe UI',sans-serif;color:var(--тусклый);align-self:center;margin-left:8px"></span>
+</div>
+
+<div class="панель" id="снизу">
+  тянуть пустое место — вращать · тянуть блок — двигать · колесо — приблизить · клик по блоку — состав · двойной клик — развернуть
+</div>
+
+<script type="importmap">
+{"imports": {"three": "/three.module.min.js"}}
+</script>
+<script type="module">
+import * as THREE from "three";
+import { OrbitControls } from "/OrbitControls.js";
+
+// ---------- состояние ----------
+const S = {
+  сводка: null,
+  узлы: new Map(),   // ключ -> {key,type,name,level,x,y,z,vx,vy,vz,меш,группа,r}
+  связи: [],
+  выбранный: null,
+  цветПоТипу: new Map(),
+  палитра: ["#4da3ff","#3fb98c","#e0a54a","#e06a5a","#9a7ae8","#e07ab0",
+            "#4ecbc4","#c8d14a","#f08a3c","#7f9bd1","#c76ea8","#5fbf80"],
+  счётчикЦветов: 0,
+};
+
+const Т = 24;   // толщина блока по Z
+
+function цветВида(вид){
+  if(!S.цветПоТипу.has(вид)){
+    S.цветПоТипу.set(вид, S.палитра[S.счётчикЦветов % S.палитра.length]);
+    S.счётчикЦветов++;
+  }
+  return S.цветПоТипу.get(вид);
+}
+
+async function api(путь){
+  const р = await fetch(путь);
+  if(!р.ok){
+    let текст = р.statusText;
+    try { const j = await р.json(); if(j.error) текст = j.error; } catch(_) {}
+    throw new Error(текст);
+  }
+  return р.json();
+}
+
+function esc(s){
+  return String(s == null ? "" : s).replace(/[&<>"]/g,
+    c => ({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;"}[c]));
+}
+
+// ---------- сцена ----------
+const canvas = document.getElementById("сцена");
+const сцена = new THREE.Scene();
+сцена.background = new THREE.Color(0x0b0d12);
+сцена.fog = new THREE.Fog(0x0b0d12, 1400, 4200);
+
+const рендер = new THREE.WebGLRenderer({canvas, antialias:true});
+рендер.setPixelRatio(Math.min(2, window.devicePixelRatio || 1));
+// Теней нет намеренно: они требовали карты теней на 2048², прохода по
+// всему набору каждый кадр и рисовали чёрные прямоугольники, которые
+// ничего не добавляли. Объём даёт перспектива и разброс по глубине.
+
+const камера = new THREE.PerspectiveCamera(55, 1, 1, 8000);
+камера.position.set(0, 520, 900);
+
+// Света нет: ноды плоские и используют MeshBasicMaterial, он освещением
+// не зависит. Лишние источники и их настройки только тратили время.
+
+// Подсказка глубины: редкая сетка вдали не нужна, но плоскость-ориентир
+// на полу даёт ощущение, где «низ» пространства.
+const группаУзлов = new THREE.Group();
+сцена.add(группаУзлов);
+
+const управление = new OrbitControls(камера, canvas);
+управление.enableDamping = true;
+управление.dampingFactor = 0.08;
+// Полный круг: полярный угол от 0 до π, азимут без границ. Задано явно,
+// чтобы не зависеть от значений по умолчанию и не получить полусферу.
+// Проверено пробой: камера ставится и на 1°, и на 177°.
+управление.minPolarAngle = 0;
+управление.maxPolarAngle = Math.PI;
+управление.minAzimuthAngle = -Infinity;
+управление.maxAzimuthAngle = Infinity;
+управление.minDistance = 120;
+управление.maxDistance = 12000;
+управление.target.set(0, 0, 0);
+
+function размеры(){
+  рендер.setSize(window.innerWidth, window.innerHeight, false);
+  камера.aspect = window.innerWidth / Math.max(1, window.innerHeight);
+  камера.updateProjectionMatrix();
+}
+window.addEventListener("resize", размеры);
+размеры();
+
+// ---------- блок ----------
+// Подпись рисуется в canvas и натягивается на четыре боковые грани: текст
+// остаётся читаемым с любой стороны, а не только «спереди».
+function текстураБлока(уз){
+  const холст = document.createElement("canvas");
+  холст.width = 512; холст.height = 232;
+  const g = холст.getContext("2d");
+  const цвет = цветВида(уз.type);
+
+  const градиент = g.createLinearGradient(0, 0, 0, 232);
+  градиент.addColorStop(0, "#252d3d");
+  градиент.addColorStop(1, "#151a25");
+  g.fillStyle = градиент;
+  g.fillRect(0, 0, 512, 232);
+
+  g.fillStyle = цвет;
+  g.globalAlpha = 0.22;
+  g.fillRect(0, 0, 512, 46);
+  g.globalAlpha = 1;
+  g.fillRect(0, 0, 8, 232);
+
+  g.fillStyle = цвет;
+  g.font = "700 24px 'Segoe UI',sans-serif";
+  g.textBaseline = "middle";
+  g.fillText(String(уз.type || "").toUpperCase(), 22, 25);
+
+  g.fillStyle = "#eef3fa";
+  g.font = "600 34px 'Segoe UI',sans-serif";
+  g.fillText(обрезать(уз.name, 25), 22, 96);
+
+  g.fillStyle = "#8794a8";
+  g.font = "23px 'Segoe UI',sans-serif";
+  g.fillText(`вход ${уз.inCount||0}   выход ${уз.outCount||0}`, 22, 148);
+  g.fillText(`уровень ${уз.level||0}`, 22, 190);
+
+  const т = new THREE.CanvasTexture(холст);
+  т.colorSpace = THREE.SRGBColorSpace;
+  т.anisotropy = 4;
+  return т;
+}
+
+function обрезать(текст, макс){
+  if(текст.length <= макс) return текст;
+  let к = текст.slice(0, макс - 1);
+  const точка = к.lastIndexOf(".");
+  if(точка > макс * 0.6) к = к.slice(0, точка);
+  return к + "…";
+}
+
+const геометрии = new Map();   // общие геометрии, чтобы не плодить память
+function геометрия(w, h){
+  const ключ = w + "x" + h;
+  if(!геометрии.has(ключ)){
+    геометрии.set(ключ, new THREE.PlaneGeometry(w, h));
+  }
+  return геометрии.get(ключ);
+}
+
+// Нода — плоская карточка. Каждый кадр её quaternion копируется от камеры,
+// поэтому карточка всегда смотрит на зрителя и подпись читается с любого
+// угла: ни боковых граней, ни текстур «на все шесть сторон» не нужно.
+function создатьБлок(уз, w, h){
+  const цвет = цветВида(уз.type);
+
+  const карточка = new THREE.Mesh(геометрия(w, h),
+    new THREE.MeshBasicMaterial({map: текстураБлока(уз), transparent:true, side:THREE.DoubleSide}));
+  карточка.userData.ключ = уз.key;
+
+  // Рамка цветом вида: даёт чёткий контур и подсвечивает выбранное.
+  const рамка = new THREE.LineSegments(
+    new THREE.EdgesGeometry(геометрия(w, h)),
+    new THREE.LineBasicMaterial({color: new THREE.Color(цвет)}));
+  карточка.add(рамка);
+
+  уз.карточка = карточка;
+  уз.рамка = рамка;
+  уз.группа = карточка;
+  уз.меш = карточка;
+  уз.pos = new THREE.Vector3();
+  уз.цель = new THREE.Vector3();
+  уз.r = Math.max(w, h) * 0.6;   // радиус для отталкивания
+  группаУзлов.add(карточка);
+  return карточка;
+}
+
+// ---------- раскладка ----------
+const РАДИУС_УРОВНЯ = 330;
+
+// Стартовая раскладка — по сферам: корень в центре, уровни расходятся
+// наружу. Дальше разводит физика.
+function разложить(){
+  const поУровням = {};
+  for(const уз of S.узлы.values()){
+    уз.уровень = уз.level || 0;
+    (поУровням[уз.уровень] = поУровням[уз.уровень] || []).push(уз);
+  }
+  Object.keys(поУровням).forEach(к => {
+    const уровень = Number(к);
+    const группа = поУровням[к];
+    if(уровень === 0){
+      группа.forEach((уз, i) => {
+        const a = 2 * Math.PI * i / группа.length;
+        уз.x = Math.cos(a) * 110; уз.y = 0; уз.z = Math.sin(a) * 110;
+      });
+      return;
+    }
+    const R = уровень * РАДИУС_УРОВНЯ;
+    const золото = Math.PI * (3 - Math.sqrt(5));
+    группа.forEach((уз, i) => {
+      const n = группа.length;
+      const y = 1 - 2 * (i + 0.5) / n;
+      const радиус = Math.sqrt(Math.max(0, 1 - y * y));
+      const угол = золото * i;
+      уз.x = Math.cos(угол) * радиус * R;
+      уз.y = y * R;
+      уз.z = Math.sin(угол) * радиус * R;
+    });
+  });
+}
+
+// Отталкивание сферами: блоки разводятся по всем трём осям сразу, без
+// осей «наименьшего перекрытия» — в пространстве это правило работает
+// плохо, блоки сбиваются в столбики.
+function отталкивание(итераций){
+  const узлы = [...S.узлы.values()];
+  for(let шаг = 0; шаг < итераций; шаг++){
+    let было = false;
+    for(let i = 0; i < узлы.length; i++){
+      for(let j = i + 1; j < узлы.length; j++){
+        const a = узлы[i], b = узлы[j];
+        const dx = b.x - a.x, dy = b.y - a.y, dz = b.z - a.z;
+        const d = Math.hypot(dx, dy, dz);
+        const хотим = a.r + b.r;
+        if(d >= хотим) continue;
+        было = true;
+        let nx, ny, nz;
+        if(d < 1e-3){ nx = 1; ny = 0; nz = 0; }
+        else { const k = 1 / d; nx = dx * k; ny = dy * k; nz = dz * k; }
+        const толчок = (хотим - d) * 0.5;
+        a.vx -= nx * толчок; a.vy -= ny * толчок; a.vz -= nz * толчок;
+        b.vx += nx * толчок; b.vy += ny * толчок; b.vz += nz * толчок;
+      }
+    }
+    // Пружины по связям — слабые: они лишь слегка собирают связанные блоки,
+    // сильные стянули бы граф в шар.
+    for(const e of S.связи){
+      const a = S.узлы.get(e.from), b = S.узлы.get(e.to);
+      if(!a || !b) continue;
+      if(Math.abs(a.уровень - b.уровень) > 1) continue;
+      const dx = b.x - a.x, dy = b.y - a.y, dz = b.z - a.z;
+      const d = Math.hypot(dx, dy, dz) || 1;
+      const хотим = (a.r + b.r) * 1.15;
+      const f = (d - хотим) * 0.004;
+      a.vx += dx / d * f; a.vy += dy / d * f; a.vz += dz / d * f;
+      b.vx -= dx / d * f; b.vy -= dy / d * f; b.vz -= dz / d * f;
+    }
+    // Притяжение к центру: без него разлетевшийся граф не собрать в кадр.
+    for(const уз of узлы){
+      уз.vx -= уз.x * 0.0018;
+      уз.vy -= уз.y * 0.0018;
+      уз.vz -= уз.z * 0.0018;
+      if(уз.корневой){ уз.vx *= .8; уз.vy *= .8; уз.vz *= .8; }
+    }
+    for(const уз of узлы){
+      уз.vx *= .72; уз.vy *= .72; уз.vz *= .72;
+      уз.x += уз.vx; уз.y += уз.vy; уз.z += уз.vz;
+    }
+    if(!было && шаг > 30) break;
+  }
+}
+
+// ---------- связи ----------
+// Связи держим двумя наборами: обычные гаснут до еле заметных, а связи
+// выбранного объекта рисуются ярко. Иначе при 200 рёбер они превращаются в
+// паутину поверх самих карточек.
+let линииОбычные = null, линииЯркие = null;
+let геометрияОбычных = null, геометрияЯрких = null;
+
+function пересобратьОбычные(){
+  const точки = [];
+  for(const e of S.связи){
+    const a = S.узлы.get(e.from), b = S.узлы.get(e.to);
+    if(!a || !b) continue;
+    точки.push(a.pos.x, a.pos.y, a.pos.z, b.pos.x, b.pos.y, b.pos.z);
+  }
+  if(геометрияОбычных) геометрияОбычных.dispose();
+  геометрияОбычных = new THREE.BufferGeometry();
+  геометрияОбычных.setAttribute("position", new THREE.Float32BufferAttribute(точки, 3));
+  if(линииОбычные){ линииОбычные.geometry = геометрияОбычных; }
+  else{
+    линииОбычные = new THREE.LineSegments(геометрияОбычных,
+      new THREE.LineBasicMaterial({color:0x6d7a90, transparent:true, opacity:.22}));
+    сцена.add(линииОбычные);
+  }
+}
+
+function пересобратьЯркие(){
+  const точки = [];
+  for(const e of S.связи){
+    if(!(e.from === S.выбранный || e.to === S.выбранный)) continue;
+    const a = S.узлы.get(e.from), b = S.узлы.get(e.to);
+    if(!a || !b) continue;
+    точки.push(a.pos.x, a.pos.y, a.pos.z, b.pos.x, b.pos.y, b.pos.z);
+  }
+  if(геометрияЯрких) геометрияЯрких.dispose();
+  геометрияЯрких = new THREE.BufferGeometry();
+  геометрияЯрких.setAttribute("position", new THREE.Float32BufferAttribute(точки, 3));
+  if(линииЯркие){ линииЯркие.geometry = геометрияЯрких; }
+  else{
+    линииЯркие = new THREE.LineSegments(геометрияЯрких,
+      new THREE.LineBasicMaterial({color:0x6db6ff, transparent:true, opacity:.95}));
+    сцена.add(линииЯркие);
+  }
+}
+
+function обновитьЛинии(){
+  for(const [набор, толькоВыбранные] of [[геометрияОбычных, false], [геометрияЯрких, true]]){
+    if(!набор) continue;
+    const позиции = набор.attributes.position;
+    let k = 0;
+    for(const e of S.связи){
+      if(толькоВыбранные && !(e.from === S.выбранный || e.to === S.выбранный)) continue;
+      const a = S.узлы.get(e.from), b = S.узлы.get(e.to);
+      if(!a || !b) continue;
+      позиции.setXYZ(k++, a.pos.x, a.pos.y, a.pos.z);
+      позиции.setXYZ(k++, b.pos.x, b.pos.y, b.pos.z);
+    }
+    позиции.needsUpdate = true;
+    набор.computeBoundingSphere();
+  }
+}
+
+// ---------- построение ----------
+async function показатьГраф(корень){
+  const глубина = parseInt(document.getElementById("глубина").value, 10);
+  let д;
+  try{ д = await api(`/api/graph?root=${encodeURIComponent(корень)}&depth=${глубина}&max=90`); }
+  catch(e){ alert("ошибка: " + e.message); return; }
+  if(!д.nodes.length){ alert("объект не найден: " + корень); return; }
+
+  очистить();
+  S.связи = [];
+
+  const всего = д.nodes.length;
+  const w = всего <= 24 ? 190 : всего <= 45 ? 168 : 146;
+  const h = w * 0.46;
+
+  for(const уз of д.nodes){
+    уз.уровень = уз.level || 0;
+    уз.корневой = уз.key === корень;
+    уз.vx = уз.vy = уз.vz = 0;
+    создатьБлок(уз, w, h);
+    S.узлы.set(уз.key, уз);
+  }
+  for(const e of д.edges){
+    if(S.узлы.has(e.from) && S.узлы.has(e.to)) S.связи.push(e);
+  }
+
+  разложить();
+  отталкивание(300);
+  применитьПозиции();
+
+  S.выбранный = корень;
+  подсветить();
+  пересобратьОбычные();
+  показатьСостав(корень);
+  подобратьКамеру();
+}
+
+function очистить(){
+  for(const уз of S.узлы.values()){
+    уз.группа.traverse(o => {
+      if(o.material){
+        const список = Array.isArray(o.material) ? o.material : [o.material];
+        список.forEach(m => { if(m.map) m.map.dispose(); m.dispose(); });
+      }
+    });
+    группаУзлов.remove(уз.группа);
+  }
+  for(const г of геометрии.values()) г.dispose();
+  геометрии.clear();
+  S.узлы.clear();
+}
+
+function подсветить(){
+  for(const уз of S.узлы.values()){
+    const выбран = уз.key === S.выбранный;
+    const цвет = new THREE.Color(цветВида(уз.type));
+    уз.рамка.material.color.copy(выбран ? цвет : цвет.multiplyScalar(0.6));
+    уз.группа.scale.setScalar(выбран ? 1.12 : 1);
+  }
+  // Обычные связи при выборе гаснут, яркие — связи выбранного.
+  if(линииОбычные) линииОбычные.material.opacity = S.выбранный ? 0.06 : 0.22;
+  пересобратьЯркие();
+}
+
+// Камеру ставим по фактическому центру и радиусу графа: если целиться в
+// ноль, а блоки после разведения сместились, граф уезжает в угол и часть
+// уходит за край экрана.
+function подобратьКамеру(){
+  const узлы = [...S.узлы.values()];
+  if(!узлы.length) return;
+
+  let minX=Infinity,maxX=-Infinity,minY=Infinity,maxY=-Infinity,minZ=Infinity,maxZ=-Infinity;
+  for(const уз of узлы){
+    minX=Math.min(minX,уз.x); maxX=Math.max(maxX,уз.x);
+    minY=Math.min(minY,уз.y); maxY=Math.max(maxY,уз.y);
+    minZ=Math.min(minZ,уз.z); maxZ=Math.max(maxZ,уз.z);
+  }
+  const центр = new THREE.Vector3((minX+maxX)/2, (minY+maxY)/2, (minZ+maxZ)/2);
+  const радиус = Math.max(
+    Math.max(maxX-minX, maxY-minY, maxZ-minZ) / 2 + 120, 260);
+
+  управление.target.copy(центр);
+  камера.position.set(центр.x + радиус * 0.45, центр.y + радиус * 0.55, центр.z + радиус * 1.15);
+  управление.update();
+  повёрнутьКарточки();
+}
+
+// ---------- состав ----------
+async function показатьСостав(ключ){
+  let д;
+  try{ д = await api("/api/object?key=" + encodeURIComponent(ключ)); }
+  catch(e){
+    document.getElementById("состав").innerHTML = `<div class="пусто">${esc(e.message)}</div>`;
+    document.getElementById("справа").style.display = "block";
+    return;
+  }
+  const n = д.node;
+  document.getElementById("зголовок").innerHTML =
+    `<i class="точка" style="background:${цветВида(n.type)}"></i> ${esc(n.name)}`;
+
+  const блок = (заголовок, список) => {
+    if(!список || !список.length) return "";
+    const строки = список.map(ч => {
+      let переход = "";
+      const цель = ч.type ? цельПоТипу(ч.type) : null;
+      if(цель) переход = ` <span data-go="${esc(цель)}" style="color:var(--акцент);cursor:pointer">→</span>`;
+      return `<div class="член"><span>${esc(ч.name)}</span>
+              <span class="т">${esc(ч.type || "")}${переход}</span></div>`;
+    }).join("");
+    return `<div class="секция"><h3>${заголовок} (${список.length})</h3>${строки}</div>`;
+  };
+
+  document.getElementById("состав").innerHTML =
+    `<div class="подзаголовок">${esc(n.type)} · ${esc(n.syn||"")}</div>` +
+    `<div class="подзаголовок" style="margin-top:4px">входящих связей: ${n.inCount||0},
+       исходящих: ${n.outCount||0}</div>` +
+    блок("Реквизиты", д.attributes) +
+    блок("Измерения", д.dimensions) +
+    блок("Ресурсы", д.resources) +
+    блок("Табличные части", д.tableParts) +
+    блок("Значения перечисления", д.enumValues);
+
+  document.getElementById("справа").style.display = "block";
+  document.querySelectorAll("#состав [data-go]").forEach(э => {
+    э.onclick = () => показатьГраф(э.dataset.go);
+  });
+}
+
+function цельПоТипу(тип){
+  const точка = тип.indexOf(".");
+  if(точка < 0) return null;
+  const база = тип.slice(0, точка), имя = тип.slice(точка + 1);
+  const отбросить = ["НаборЗаписей","ТабличнаяЧасть","Ссылка","Запись","Записей",
+                     "Ref","RecordSet","Record","Manager","Object"];
+  let видОбъекта = база;
+  for(const с of отбросить){
+    if(видОбъекта.endsWith(с) && видОбъекта.length > с.length){ видОбъекта = видОбъекта.slice(0, -с.length); break; }
+  }
+  if(S.узлы.has(видОбъекта + "." + имя)) return видОбъекта + "." + имя;
+  if(S.узлы.has(имя)) return имя;
+  return null;
+}
+
+// ---------- поиск ----------
+let таймерПоиска = null;
+document.getElementById("поиск").addEventListener("input", () => {
+  clearTimeout(таймерПоиска);
+  таймерПоиска = setTimeout(искать, 220);
+});
+document.getElementById("вид").addEventListener("change", искать);
+
+async function искать(){
+  const q = document.getElementById("поиск").value.trim();
+  const видОбъекта = document.getElementById("вид").value;
+  if(!q && !видОбъекта){ document.getElementById("список").innerHTML = ""; return; }
+  const p = new URLSearchParams();
+  if(q) p.set("q", q);
+  if(видОбъекта) p.set("type", видОбъекта);
+  p.set("limit", "60");
+  try{
+    const д = await api("/api/search?" + p.toString());
+    const сп = document.getElementById("список");
+    if(!д.nodes.length){ сп.innerHTML = `<li class="пусто">ничего не найдено</li>`; return; }
+    сп.innerHTML = д.nodes.map(n => `
+      <li data-key="${esc(n.key)}">
+        <i class="точка" style="background:${цветВида(n.type)}"></i>
+        <span class="им">${esc(n.name)}</span>
+        <span class="синоним">${esc(n.syn || n.type)}</span>
+      </li>`).join("");
+    [...сп.querySelectorAll("li[data-key]")].forEach(li => {
+      li.onclick = () => показатьГраф(li.dataset.key);
+    });
+  }catch(e){
+    document.getElementById("список").innerHTML = `<li class="пусто">ошибка: ${esc(e.message)}</li>`;
+  }
+}
+
+document.getElementById("закрыть").onclick = () => {
+  document.getElementById("справа").style.display = "none";
+  S.выбранный = null;
+  подсветить();
+};
+
+// ---------- мышь: блок тянется, пустое место вращает ----------
+// Схема «нажатие → сразу перенос» работает плохо: простой клик по ноде без
+// движения запускал перенос, который потом не отпускался, и нода ехала за
+// курсором. Поэтому нажатие только запоминает кандидата, а перенос
+// начинается при первом движении с зажатой кнопкой и тем самым не
+// запускается вовсе, если движения не было.
+const луч = new THREE.Raycaster();
+const курсор = new THREE.Vector2();
+let кандидат = null;      // нода под зажатой кнопкой
+let началиТащить = false; // перенос реально пошёл
+let плоскость = new THREE.Plane();
+let смещение = new THREE.Vector3();
+
+function блокПод(e){
+  курсор.x = (e.clientX / window.innerWidth) * 2 - 1;
+  курсор.y = -(e.clientY / window.innerHeight) * 2 + 1;
+  луч.setFromCamera(курсор, камера);
+  const попадания = луч.intersectObjects(группаУзлов.children, true);
+  if(!попадания.length) return null;
+  let o = попадания[0].object;
+  while(o && !o.userData.ключ) o = o.parent;
+  return o && o.userData.ключ ? S.узлы.get(o.userData.ключ) : null;
+}
+
+// Плоскость переноса перпендикулярна взгляду и проходит через блок: иначе
+// луч идёт по наклонной, и экранное смещение превращается в движение
+// вглубь с огромным коэффициентом — блок «улетает».
+function начатьПеренос(уз){
+  const нормаль = камера.getWorldDirection(new THREE.Vector3()).negate();
+  плоскость.setFromNormalAndCoplanarPoint(нормаль, уз.группа.position);
+  луч.setFromCamera(курсор, камера);
+  const точка = new THREE.Vector3();
+  смещение.copy(уз.группа.position);
+  if(луч.ray.intersectPlane(плоскость, точка)) смещение.sub(точка);
+  началиТащить = true;
+  canvas.classList.add("тянем");
+}
+
+function отпуститьКандидата(){
+  const уз = кандидат;
+  const тащили = началиТащить;
+  кандидат = null;
+  началиТащить = false;
+  управление.enabled = true;
+  canvas.classList.remove("тянем");
+  if(!уз) return;
+
+  if(тащили){
+    // После переноса разводим соседей, чтобы блок не лёг на другие,
+    // и переносим новые координаты на меши и связи.
+    отталкивание(60);
+    применитьПозиции();
+  }
+  S.выбранный = уз.key;
+  показатьСостав(уз.key);
+  подсветить();
+}
+
+canvas.addEventListener("pointerdown", e => {
+  if(e.button !== 0) return;
+  const уз = блокПод(e);
+  if(!уз) return;                 // пустое место — OrbitControls вращает сцену
+  кандидат = уз;
+  началиТащить = false;
+  // Пока нода зажата, вращение камеры выключено: иначе движение мыши
+  // тратится и на поворот сцены, и на перенос.
+  управление.enabled = false;
+  try{ canvas.setPointerCapture(e.pointerId); }catch(_){}
+  e.preventDefault();
+});
+
+canvas.addEventListener("pointermove", e => {
+  if(!кандидат) return;
+  const зажата = (e.buttons & 1) === 1;
+
+  // Кнопку уже отпустили, а курсор двигается — перенос пора прекратить.
+  // Это надёжнее, чем ждать pointerup: событие может не дойти до страницы.
+  if(!зажата){ отпуститьКандидата(); return; }
+
+  if(!началиТащить) начатьПеренос(кандидат);
+
+  курсор.x = (e.clientX / window.innerWidth) * 2 - 1;
+  курсор.y = -(e.clientY / window.innerHeight) * 2 + 1;
+  луч.setFromCamera(курсор, камера);
+
+  const точка = new THREE.Vector3();
+  if(луч.ray.intersectPlane(плоскость, точка)){
+    const уз = кандидат;
+    уз.цель.copy(точка).add(смещение);
+    уз.pos.copy(уз.цель);
+    // Обязательно правим и x/y/z: дальше отталкивание считает по ним,
+    // и применитьПозиции ставит меш на эти же значения. Если не обновить,
+    // блок после отпускания прыгает обратно на прежнее место.
+    уз.x = уз.pos.x; уз.y = уз.pos.y; уз.z = уз.pos.z;
+    уз.группа.position.copy(уз.pos);
+    обновитьЛинии();
+  }
+  e.preventDefault();
+});
+
+// Отпускание ловим на window, document и на потерю захвата: если кнопку
+// отпустили вне окна или вне полотна, сюда дойдёт хотя бы один из них.
+// Позиции после разведения надо перенести на сами блоки: отталкивание меняет
+// только координаты, а меши остаются на старых местах. Без этого связи
+// остаются там, где блок был до переноса, и «догоняют» его лишь при
+// следующем клике.
+function применитьПозиции(){
+  for(const уз of S.узлы.values()){
+    уз.pos.set(уз.x, уз.y, уз.z);
+    уз.цель.copy(уз.pos);
+    уз.группа.position.copy(уз.pos);
+  }
+  обновитьЛинии();
+}
+
+// Отпускание ловим на window, document и на потерю захвата: если кнопку
+// отпустили вне окна или вне полотна, сюда дойдёт хотя бы один из них.
+window.addEventListener("pointerup", отпуститьКандидата);
+window.addEventListener("pointercancel", отпуститьКандидата);
+window.addEventListener("blur", отпуститьКандидата);
+document.addEventListener("visibilitychange", отпуститьКандидата);
+canvas.addEventListener("lostpointercapture", отпуститьКандидата);
+
+canvas.addEventListener("pointermove", e => {
+  if(кандидат) return;
+  canvas.classList.toggle("над", !!блокПод(e));
+});
+
+canvas.addEventListener("dblclick", e => {
+  const уз = блокПод(e);
+  if(уз) показатьГраф(уз.key);
+});
+
+canvas.addEventListener("dblclick", e => {
+  const уз = блокПод(e);
+  if(уз) показатьГраф(уз.key);
+});
+
+canvas.addEventListener("pointermove", e => {
+  if(перетаскиваемый) return;
+  canvas.classList.toggle("над", !!блокПод(e));
+});
+
+// ---------- кнопки ----------
+document.getElementById("сброс").onclick = () => {
+  подобратьКамеру(S.узлы.size);
+};
+document.getElementById("вперед").onclick = () => {
+  const R = 1400;
+  управление.target.set(0, 0, 0);
+  камера.position.set(0, 120, R);
+  управление.update();
+};
+document.getElementById("сбоку").onclick = () => {
+  const R = 1500;
+  управление.target.set(0, 0, 0);
+  камера.position.set(R, 260, R * 0.35);
+  управление.update();
+};
+// Переворот на другую полусферу. Ручное вращение дойти до 0° или 180°
+// не может: на полюсе сферы азимут не определён, и камера там перестаёт
+// слушаться мышь. Кнопка делает то же самое мгновенно.
+document.getElementById("перевернуть").onclick = () => {
+  const V = Object.getPrototypeOf(камера.position).constructor;
+  const d = new V().subVectors(камера.position, управление.target);
+  const дистанция = d.length();
+  const полярный = Math.acos(Math.max(-1, Math.min(1, d.y / дистанция)));
+  let азимут = Math.atan2(d.x, d.z);
+  // У полюса азимут не восстановить, поэтому разворачиваем его на 180°.
+  if(полярный < 0.15 || полярный > Math.PI - 0.15) азимут += Math.PI;
+  const новыйПолярный = Math.PI - полярный;
+  камера.position.set(
+    управление.target.x + дистанция * Math.sin(новыйПолярный) * Math.sin(азимут),
+    управление.target.y + дистанция * Math.cos(новыйПолярный),
+    управление.target.z + дистанция * Math.sin(новыйПолярный) * Math.cos(азимут));
+  управление.update();
+  повёрнутьКарточки();
+  показатьУглы();
+};
+
+document.getElementById("фокус").onclick = () => {
+  const уз = S.узлы.get(S.выбранный);
+  if(!уз) return;
+  управление.target.copy(уз.группа.position);
+  камера.position.set(уз.группа.position.x + 260, уз.группа.position.y + 300, уз.группа.position.z + 520);
+  управление.update();
+};
+
+// ---------- билборд ----------
+// Поворот карточек вынесен из кадра и повешен на событие изменения камеры
+// намеренно: во вкладке, которая не в фокусе, requestAnimationFrame не
+// идёт, и при повороте вида карточки оставались бы с прежним наклоном —
+// боком к зрителю.
+function повёрнутьКарточки(){
+  for(const уз of S.узлы.values()){
+    уз.группа.quaternion.copy(камера.quaternion);
+  }
+}
+// ---------- показатели камеры ----------
+// Углы выведены в панель намеренно: без них ограничение по наклону не
+// отличить от ощущения «не крутится». Видно и азимут, и полярный угол, и
+// фактические лимиты, которые поставил OrbitControls.
+const уголAzim = new THREE.Vector3();
+
+function показатьУглы(){
+  уголAzim.subVectors(камера.position, управление.target);
+  const дистанция = уголAzim.length() || 1;
+  let азимут = Math.atan2(уголAzim.x, уголAzim.z) * 180 / Math.PI;
+  if(азимут < 0) азимут += 360;
+  const полярный = Math.acos(Math.max(-1, Math.min(1, уголAzim.y / дистанция))) * 180 / Math.PI;
+  const эл = document.getElementById("углы");
+  if(эл){
+    эл.textContent =
+      `азимут ${азимут.toFixed(0)}° · наклон ${полярный.toFixed(0)}° · дистанция ${Math.round(дистанция)}` +
+      ` · лимит наклона ${(управление.minPolarAngle * 180 / Math.PI).toFixed(0)}…${(управление.maxPolarAngle * 180 / Math.PI).toFixed(0)}°`;
+  }
+}
+
+управление.addEventListener("change", () => {
+  повёрнутьКарточки();
+  показатьУглы();
+});
+
+// ---------- кадр ----------
+function кадр(){
+  requestAnimationFrame(кадр);
+  управление.update();
+  повёрнутьКарточки();
+  показатьУглы();
+  рендер.render(сцена, камера);
+}
+
+// ---------- старт ----------
+(async function старт(){
+  requestAnimationFrame(кадр);
+  try{
+    S.сводка = await api("/api/summary");
+    document.getElementById("сводка").textContent =
+      `объектов ${S.сводка.objects} · рёбер ${S.сводка.edges} · без связей ${S.сводка.withoutLinks}`;
+
+    const sel = document.getElementById("вид");
+    S.сводка.kinds.forEach(k => {
+      const оп = document.createElement("option");
+      оп.value = k.type; оп.textContent = `${k.type} (${k.linked}/${k.total})`;
+      sel.appendChild(оп);
+    });
+    document.getElementById("легенда").innerHTML =
+      S.сводка.kinds.slice(0,16).map(k =>
+        `<span><i class="точка" style="background:${цветВида(k.type)}"></i>${esc(k.type)}</span>`).join("");
+
+    document.getElementById("глубина").value = "1";
+    const д = await api("/api/search?type=Документ&limit=80");
+    const лучший = д.nodes
+      .map(n => ({n, вес:(n.outCount||0)+(n.inCount||0)}))
+      .sort((a,b) => b.вес - a.вес)[0];
+    if(лучший) await показатьГраф(лучший.n.key);
+  }catch(e){
+    document.getElementById("сводка").textContent = "не загрузить: " + e.message;
+  }
+})();
+
+window.S = S;
+window.камера = камера;
+window.управление = управление;
+window.повёрнутьКарточки = повёрнутьКарточки;
+window.состояние = () => ({ кандидат: кандидат ? кандидат.key : null, началиТащить, управление: управление.enabled });
+window.связи = () => ({ обычные: линииОбычные, яркие: линииЯркие });
+window.пересобратьОбычные = пересобратьОбычные;
+window.обновитьЛинии = обновитьЛинии;
+</script>
+</body>
+</html>

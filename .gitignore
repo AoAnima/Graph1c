@@ -7,3 +7,12 @@ surrealdb/*.err
 # Бинарник сервера и базы не в репозитории
 *.db
 *.exe
+bin/
+
+# Логи прогонов: восстанавливаются повторным запуском
+ingest.out
+ingest.err
+run.out
+run.err
+web.out
+web.err

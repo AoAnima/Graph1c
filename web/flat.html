@@ -1,0 +1,721 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+<meta charset="utf-8">
+<title>Граф объектов конфигурации 1С — плоский 2D</title>
+<style>
+  :root{
+    --фон:#0f1116; --панель:#171b23; --рамка:#2a3140; --текст:#dfe6f0;
+    --тусклый:#8794a8; --акцент:#4da3ff;
+  }
+  *{box-sizing:border-box}
+  body{margin:0;background:var(--фон);color:var(--текст);
+       font:13px/1.5 "Segoe UI",system-ui,sans-serif;height:100vh;overflow:hidden}
+  /* touch-action:none — иначе на тачскрине жест браузера перехватывает
+     pointermove, и перенос полотна/блока не начинается. */
+  #схема{display:block;width:100vw;height:100vh;cursor:grab;touch-action:none}
+  #схема:active{cursor:grabbing}
+
+  .панель{position:absolute;background:var(--панель);border:1px solid var(--рамка);
+          border-radius:8px;padding:10px 12px}
+  /* Панели по доле окна: на фиксированных 300 px в окне 1000 px на график
+     оставалось 350 px, и масштаб упирался в минимум. */
+  #слева{left:12px;top:12px;width:min(300px, 25vw);display:flex;flex-direction:column;gap:8px}
+  #справа{right:12px;top:12px;width:min(320px, 25vw);max-height:calc(100vh - 24px);overflow:auto;display:none}
+  #снизу{left:12px;bottom:12px;font-size:11px;color:var(--тусклый);padding:6px 10px}
+  #сверху{left:12px;bottom:48px;display:flex;gap:6px;align-items:center}
+
+  h1{font-size:14px;margin:0;font-weight:600}
+  .подзаголовок{font-size:11px;color:var(--тусклый);margin:2px 0 0}
+  input[type=text],select{width:100%;background:#0d1015;color:var(--текст);
+      border:1px solid var(--рамка);border-radius:5px;padding:6px 8px;font:inherit}
+  input[type=text]:focus,select:focus{outline:none;border-color:var(--акцент)}
+  label{font-size:11px;color:var(--тусклый);display:block;margin-bottom:3px}
+  .строка{display:flex;gap:8px}
+  .строка>*{flex:1}
+  .кнопка{background:#263041;border:1px solid var(--рамка);color:var(--текст);
+      border-radius:5px;padding:6px 10px;cursor:pointer;font:inherit;text-decoration:none;
+      display:inline-block}
+  .кнопка:hover{background:#31405a}
+
+  #список{max-height:40vh;overflow:auto;margin:0;padding:0;list-style:none}
+  #список li{padding:5px 7px;border-radius:4px;cursor:pointer;display:flex;gap:6px;align-items:baseline}
+  #список li:hover{background:#232c3a}
+  #список .им{font-weight:600}
+  #список .синоним{color:var(--тусклый);font-size:11px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+  .точка{display:inline-block;width:8px;height:8px;border-radius:50%;flex:none}
+  .секция{margin-top:10px}
+  .секция h3{font-size:11px;text-transform:uppercase;letter-spacing:.5px;color:var(--тусклый);
+      margin:0 0 5px;border-bottom:1px solid var(--рамка);padding-bottom:3px}
+  .член{display:flex;gap:6px;padding:2px 0;align-items:baseline}
+  .член .т{color:var(--тусклый);font-size:11px;margin-left:auto;text-align:right}
+  .пусто{color:var(--тусклый);font-style:italic}
+  #легенда{display:flex;flex-wrap:wrap;gap:4px 10px;font-size:11px;max-height:96px;overflow:auto}
+  #легенда span{display:flex;align-items:center;gap:4px}
+</style>
+</head>
+<body>
+<canvas id="схема"></canvas>
+
+<div class="панель" id="слева">
+  <div>
+    <h1>Граф объектов конфигурации <span style="color:var(--тусклый);font-weight:400">— 2D</span></h1>
+    <p class="подзаголовок" id="сводка">загрузка…</p>
+  </div>
+  <div>
+    <label>Поиск объекта</label>
+    <input type="text" id="поиск" placeholder="например: РеализацияТоваровУслуг" autocomplete="off">
+  </div>
+  <div class="строка">
+    <div>
+      <label>Вид объекта</label>
+      <select id="вид"><option value="">все</option></select>
+    </div>
+    <div>
+      <label>Глубина</label>
+      <select id="глубина">
+        <option value="1">1 — прямые</option>
+        <option value="2">2 — с соседями</option>
+        <option value="3">3 — глубже</option>
+      </select>
+    </div>
+  </div>
+  <ul id="список"></ul>
+  <div id="легенда"></div>
+</div>
+
+<div class="панель" id="справа">
+  <div class="строка" style="margin-bottom:8px">
+    <strong id="зголовок" style="flex:1;font-size:13px"></strong>
+    <button class="кнопка" id="закрыть">✕</button>
+  </div>
+  <div id="состав"></div>
+</div>
+
+<div class="панель" id="сверху">
+  <button class="кнопка" id="сброс">встать на место</button>
+  <button class="кнопка" id="фокус">к выбранному</button>
+  <a class="кнопка" href="/">перейти в 3D</a>
+  <span id="инфо" style="font:11px 'Segoe UI',sans-serif;color:var(--тусклый);margin-left:8px"></span>
+</div>
+
+<div class="панель" id="снизу">
+  тянуть ЛКМ в любом месте — двигать полотно · Shift+ЛКМ по блоку (или ПКМ) — двигать блок · клик по блоку — состав · двойной клик — развернуть связи · колесо — масштаб
+</div>
+
+<script>
+"use strict";
+
+// ---------- состояние ----------
+const S = {
+  сводка: null,
+  узлы: new Map(),   // ключ -> {key,type,name,level,x,y,входящие,исходящие,корневой}
+  связи: [],
+  выбранный: null,
+  цветПоТипу: new Map(),
+  палитра: ["#4da3ff","#3fb98c","#e0a54a","#e06a5a","#9a7ae8","#e07ab0",
+            "#4ecbc4","#c8d14a","#f08a3c","#7f9bd1","#c76ea8","#5fbf80"],
+  счётчикЦветов: 0,
+  // Видимая диагностика мыши: по ней сразу видно, доходит ли нажатие до
+  // страницы. Раньше приходилось гадать, не начался ли жест.
+  диагност: {"нажатие":"—", "движение":"—", "путь":"—"},
+};
+
+// Габариты блока и толщина объёма. Объём рисуется кромкой снизу и бликом
+// сверху: плоский прямоугольник с кромкой читается как плитка.
+// Размер зависит от числа узлов: раскладка слева направо тем шире, чем их
+// больше, и при фиксированном блоке подписи на глубине 2–3 не читаются.
+let Ш = 200, В = 90;
+const ТОЛЩИНА = 7, ЗАЗОР = 26;
+
+function подобратьГабарит(количество){
+  if(количество <= 20) { Ш = 200; В = 90; }
+  else if(количество <= 35) { Ш = 172; В = 78; }
+  else if(количество <= 60) { Ш = 150; В = 68; }
+  else { Ш = 132; В = 60; }
+}
+
+function цветВида(вид){
+  if(!S.цветПоТипу.has(вид)){
+    S.цветПоТипу.set(вид, S.палитра[S.счётчикЦветов % S.палитра.length]);
+    S.счётчикЦветов++;
+  }
+  return S.цветПоТипу.get(вид);
+}
+
+async function api(путь){
+  const р = await fetch(путь);
+  if(!р.ok){
+    let текст = р.statusText;
+    try { const j = await р.json(); if(j.error) текст = j.error; } catch(_) {}
+    throw new Error(текст);
+  }
+  return р.json();
+}
+
+function esc(s){
+  return String(s == null ? "" : s).replace(/[&<>"]/g,
+    c => ({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;"}[c]));
+}
+
+// ---------- раскладка ----------
+// Слева направо: корень в первой колонке, его связи — в следующей, и так
+// далее по уровням. Внутри уровня блоки идут столбиком; если их много,
+// уровень разбивается на несколько колонок, чтобы граф не вытягивался
+// по вертикали. Пересечения невозможны по построению: шаг больше габаритов.
+const МАКС_В_КОЛОНКЕ = 10;
+
+function разложить(){
+  const поУровням = {};
+  for(const уз of S.узлы.values()){
+    уз.уровень = уз.level || 0;
+    (поУровням[уз.уровень] = поУровням[уз.уровень] || []).push(уз);
+  }
+  const уровни = Object.keys(поУровням).map(Number).sort((a, b) => a - b);
+
+  let x = 0;
+  for(const уровень of уровни){
+    const группа = поУровням[уровень];
+    for(let взято = 0; взято < группа.length; взято += МАКС_В_КОЛОНКЕ){
+      const порция = группа.slice(взято, взято + МАКС_В_КОЛОНКЕ);
+      порция.forEach((уз, k) => {
+        уз.x = x + Ш / 2;
+        уз.y = (k - (порция.length - 1) / 2) * (В + ЗАЗОР);
+      });
+      x += Ш + ЗАЗОР + 70;
+    }
+  }
+}
+
+// ---------- полотно ----------
+const canvas = document.getElementById("схема");
+const ctx = canvas.getContext("2d");
+const view = {масштаб: 1};
+const pan = {x: 0, y: 0};
+
+function размеры(){
+  const dpr = window.devicePixelRatio || 1;
+  canvas.width  = window.innerWidth  * dpr;
+  canvas.height = window.innerHeight * dpr;
+  ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+}
+window.addEventListener("resize", размеры);
+размеры();
+
+function обрезать(текст, макс){
+  if(текст.length <= макс) return текст;
+  let к = текст.slice(0, макс - 1);
+  const точка = к.lastIndexOf(".");
+  if(точка > макс * 0.6) к = к.slice(0, точка);
+  return к + "…";
+}
+
+function скруглённый(x, y, w, h, r){
+  ctx.beginPath();
+  if(ctx.roundRect){ ctx.roundRect(x, y, w, h, r); return; }
+  ctx.moveTo(x + r, y);
+  ctx.arcTo(x + w, y, x + w, y + h, r);
+  ctx.arcTo(x + w, y + h, x, y + h, r);
+  ctx.arcTo(x, y + h, x, y, r);
+  ctx.arcTo(x, y, x + w, y, r);
+  ctx.closePath();
+}
+
+// Один блок: тень, нижняя кромка (объём), корпус с градиентом, шапка,
+// порты, текст. Выбранный блок приподнимается и получает жёсткую тень.
+function нарисоватьБлок(уз){
+  const выбран = уз.key === S.выбранный;
+  const подъём = выбран ? 5 : 0;
+  const x = уз.x - Ш / 2;
+  const y = уз.y - В / 2 - подъём;
+  const цвет = цветВида(уз.type);
+  const s = view.масштаб;
+
+  ctx.save();
+  ctx.shadowColor = выбран ? "rgba(0,0,0,.75)" : "rgba(0,0,0,.5)";
+  ctx.shadowBlur = выбран ? 24 : 11;
+  ctx.shadowOffsetY = выбран ? 11 : 5;
+  ctx.fillStyle = "#0b0e14";
+  скруглённый(x, y + ТОЛЩИНА, Ш, В, 8);
+  ctx.fill();
+  ctx.restore();
+
+  const кромка = ctx.createLinearGradient(x, y + В, x, y + В + ТОЛЩИНА + 5);
+  кромка.addColorStop(0, "#10141c");
+  кромка.addColorStop(1, "#05070b");
+  ctx.fillStyle = кромка;
+  скруглённый(x, y + ТОЛЩИНА, Ш, В, 8);
+  ctx.fill();
+
+  const корпус = ctx.createLinearGradient(x, y, x, y + В);
+  корпус.addColorStop(0, выбран ? "#2c3648" : "#222a39");
+  корпус.addColorStop(1, выбран ? "#1a2130" : "#151a25");
+  ctx.fillStyle = корпус;
+  скруглённый(x, y, Ш, В, 8);
+  ctx.fill();
+
+  ctx.strokeStyle = "rgba(255,255,255,.07)";
+  ctx.lineWidth = 1;
+  скруглённый(x + .5, y + .5, Ш - 1, В - 1, 8);
+  ctx.stroke();
+
+  ctx.save();
+  скруглённый(x, y, Ш, В, 8);
+  ctx.clip();
+  ctx.globalAlpha = .22;
+  ctx.fillStyle = цвет;
+  ctx.fillRect(x, y, Ш, 22);
+  ctx.globalAlpha = 1;
+  ctx.fillStyle = цвет;
+  ctx.fillRect(x, y, 4, В);
+  ctx.globalAlpha = .55;
+  ctx.fillRect(x, y, Ш, 1.5);
+  ctx.restore();
+
+  ctx.fillStyle = выбран ? цвет : "#3b465c";
+  ctx.beginPath(); ctx.arc(x, уз.y - подъём, 3.4, 0, Math.PI * 2); ctx.fill();
+  ctx.beginPath(); ctx.arc(x + Ш, уз.y - подъём, 3.4, 0, Math.PI * 2); ctx.fill();
+
+  ctx.textAlign = "left";
+  ctx.textBaseline = "middle";
+  ctx.fillStyle = цвет;
+  ctx.font = `700 ${9 / s}px "Segoe UI",sans-serif`;
+  ctx.fillText(обрезать(String(уз.type).toUpperCase(), 24), x + 11 / s, y + 12 / s);
+
+  ctx.fillStyle = "#eef3fa";
+  ctx.font = `600 ${12 / s}px "Segoe UI",sans-serif`;
+  ctx.fillText(обрезать(уз.name, 22), x + 11 / s, y + 32 / s);
+
+  ctx.fillStyle = "#8794a8";
+  ctx.font = `${9.5 / s}px "Segoe UI",sans-serif`;
+  ctx.fillText(`вход ${уз.inCount||0}   выход ${уз.outCount||0}   ур. ${уз.уровень}`,
+               x + 11 / s, y + 50 / s);
+
+  ctx.strokeStyle = выбран ? цвет : "#333d50";
+  ctx.lineWidth = (выбран ? 2 : 1) / s;
+  скруглённый(x, y, Ш, В, 8);
+  ctx.stroke();
+
+  if(уз.корневой){
+    ctx.strokeStyle = цвет;
+    ctx.lineWidth = 1.5 / s;
+    ctx.setLineDash([5 / s, 4 / s]);
+    скруглённый(x - 5 / s, y - 5 / s, Ш + 10 / s, В + 10 / s, 11);
+    ctx.stroke();
+    ctx.setLineDash([]);
+  }
+}
+
+function перерисовать(){
+  const W = window.innerWidth, H = window.innerHeight;
+  ctx.clearRect(0, 0, W, H);
+  ctx.save();
+  ctx.translate(W / 2 + pan.x, H / 2 + pan.y);
+  ctx.scale(view.масштаб, view.масштаб);
+
+  const s = view.масштаб;
+  for(const e of S.связи){
+    const a = S.узлы.get(e.from), b = S.узлы.get(e.to);
+    if(!a || !b) continue;
+    const подсвет = S.выбранный && (e.from === S.выбранный || e.to === S.выбранный);
+    if(!подсвет && S.выбранный) continue;   // при выборе гасим остальные
+
+    const x1 = a.x + Ш / 2, y1 = a.y;
+    const x2 = b.x - Ш / 2, y2 = b.y;
+
+    let п1 = {x:x1, y:y1}, п2 = {x:x2, y:y2}, c1, c2;
+    if(x2 > x1 + 40){
+      const вып = Math.max(45, (x2 - x1) * 0.45);
+      c1 = {x:x1 + вып, y:y1};
+      c2 = {x:x2 - вып, y:y2};
+    }else{
+      // Цель левее источника — ведём линию снизу вверх, иначе она пройдёт
+      // прямо сквозь блоки.
+      п1 = {x:a.x, y:a.y + В / 2};
+      п2 = {x:b.x, y:b.y + В / 2};
+      const изгиб = 55 + Math.abs(y2 - y1) * 0.12;
+      c1 = {x:п1.x, y:п1.y + изгиб};
+      c2 = {x:п2.x, y:п2.y + изгиб};
+    }
+
+    ctx.strokeStyle = подсвет ? "rgba(77,163,255,.95)" : "rgba(120,134,156,.3)";
+    ctx.lineWidth = (подсвет ? 2 : 1.2) / s;
+    ctx.beginPath();
+    ctx.moveTo(п1.x, п1.y);
+    ctx.bezierCurveTo(c1.x, c1.y, c2.x, c2.y, п2.x, п2.y);
+    ctx.stroke();
+
+    ctx.fillStyle = подсвет ? "rgba(77,163,255,.95)" : "rgba(120,134,156,.5)";
+    ctx.beginPath(); ctx.arc(п2.x, п2.y, (подсвет ? 3.6 : 2.4) / s, 0, Math.PI * 2); ctx.fill();
+  }
+
+  const порядок = [...S.узлы.values()].sort((a, b) => a.y - b.y);
+  for(const уз of порядок) нарисоватьБлок(уз);
+
+  ctx.restore();
+
+  const всего = S.узлы.size;
+  const д = S.диагност;
+  document.getElementById("инфо").textContent =
+    `узлов ${всего} · рёбер ${S.связи.length} · масштаб ${view.масштаб.toFixed(2)}`
+    + ` · смещение ${Math.round(pan.x)},${Math.round(pan.y)}`
+    + ` · нажатие: ${д["нажатие"]} · движение: ${д["движение"]}`;
+}
+
+// ---------- вписывание ----------
+function вписатьВЭкран(){
+  const узлы = [...S.узлы.values()];
+  if(!узлы.length) return;
+  let minX=Infinity,maxX=-Infinity,minY=Infinity,maxY=-Infinity;
+  for(const уз of узлы){
+    minX=Math.min(minX, уз.x - Ш/2); maxX=Math.max(maxX, уз.x + Ш/2);
+    minY=Math.min(minY, уз.y - В/2); maxY=Math.max(maxY, уз.y + В/2);
+  }
+  // Ширины панелей берём из DOM: панели адаптивные, и жёсткие константы
+  // вписывали бы граф в неверную область.
+  const лев = document.getElementById("слева");
+  const прав = document.getElementById("справа");
+  const левПанель = лев.offsetWidth + 12;
+  const правПанель = (прав.style.display === "none" ? 0 : прав.offsetWidth) + 24;
+  const низ = 90;
+  const доступноX = Math.max(200, window.innerWidth - левПанель - правПанель);
+  const доступноY = Math.max(200, window.innerHeight - низ - 40);
+
+  // Нижняя граница масштаба 0.5: при раскладке слева направо граф на 60 и
+  // более узлов заведомо шире окна, и если вписать его целиком, блоки
+  // падают до 40×18 px — подписей не разобрать. Лучше часть графа уйдёт
+  // за край, её можно передвинуть, чем текст станет пикселями.
+  const МИН_МАСШТАБ = 0.5;
+  const мас = Math.max(МИН_МАСШТАБ, Math.min(1.3,
+      доступноX / Math.max(1, maxX-minX), доступноY / Math.max(1, maxY-minY)));
+  view.масштаб = мас;
+
+  const центрX = левПанель + доступноX / 2;
+  const центрY = 40 + доступноY / 2;
+  pan.x = центрX - ((minX + maxX) / 2) * view.масштаб - window.innerWidth / 2;
+  pan.y = центрY - ((minY + maxY) / 2) * view.масштаб - window.innerHeight / 2;
+  перерисовать();
+}
+
+// ---------- построение ----------
+async function показатьГраф(корень){
+  const глубина = parseInt(document.getElementById("глубина").value, 10);
+  let д;
+  try{ д = await api(`/api/graph?root=${encodeURIComponent(корень)}&depth=${глубина}&max=110`); }
+  catch(e){ alert("ошибка: " + e.message); return; }
+  if(!д.nodes.length){ alert("объект не найден: " + корень); return; }
+
+  S.узлы.clear();
+  S.связи = [];
+  подобратьГабарит(д.nodes.length);
+  for(const уз of д.nodes){
+    уз.уровень = уз.level || 0;
+    уз.корневой = уз.key === корень;
+    S.узлы.set(уз.key, уз);
+  }
+  for(const e of д.edges){
+    if(S.узлы.has(e.from) && S.узлы.has(e.to)) S.связи.push(e);
+  }
+
+  разложить();
+  S.выбранный = корень;
+  показатьСостав(корень);
+  вписатьВЭкран();
+}
+
+document.getElementById("сброс").onclick = () => { pan.x = 0; pan.y = 0; вписатьВЭкран(); };
+document.getElementById("фокус").onclick = () => {
+  const уз = S.узлы.get(S.выбранный);
+  if(!уз) return;
+  pan.x = window.innerWidth / 2 - уз.x * view.масштаб;
+  pan.y = window.innerHeight / 2 - уз.y * view.масштаб;
+  перерисовать();
+};
+document.getElementById("закрыть").onclick = () => {
+  document.getElementById("справа").style.display = "none";
+  S.выбранный = null;
+  перерисовать();
+};
+
+// ---------- состав ----------
+async function показатьСостав(ключ){
+  let д;
+  try{ д = await api("/api/object?key=" + encodeURIComponent(ключ)); }
+  catch(e){
+    document.getElementById("состав").innerHTML = `<div class="пусто">${esc(e.message)}</div>`;
+    document.getElementById("справа").style.display = "block";
+    return;
+  }
+  const n = д.node;
+  document.getElementById("зголовок").innerHTML =
+    `<i class="точка" style="background:${цветВида(n.type)}"></i> ${esc(n.name)}`;
+
+  const блок = (заголовок, список) => {
+    if(!список || !список.length) return "";
+    const строки = список.map(ч => {
+      let переход = "";
+      const цель = ч.type ? цельПоТипу(ч.type) : null;
+      if(цель) переход = ` <span data-go="${esc(цель)}" style="color:var(--акцент);cursor:pointer">→</span>`;
+      return `<div class="член"><span>${esc(ч.name)}</span>
+              <span class="т">${esc(ч.type || "")}${переход}</span></div>`;
+    }).join("");
+    return `<div class="секция"><h3>${заголовок} (${список.length})</h3>${строки}</div>`;
+  };
+
+  document.getElementById("состав").innerHTML =
+    `<div class="подзаголовок">${esc(n.type)} · ${esc(n.syn||"")}</div>` +
+    `<div class="подзаголовок" style="margin-top:4px">входящих связей: ${n.inCount||0},
+       исходящих: ${n.outCount||0}</div>` +
+    блок("Реквизиты", д.attributes) +
+    блок("Измерения", д.dimensions) +
+    блок("Ресурсы", д.resources) +
+    блок("Табличные части", д.tableParts) +
+    блок("Значения перечисления", д.enumValues);
+
+  document.getElementById("справа").style.display = "block";
+  document.querySelectorAll("#состав [data-go]").forEach(э => {
+    э.onclick = () => показатьГраф(э.dataset.go);
+  });
+}
+
+function цельПоТипу(тип){
+  const точка = тип.indexOf(".");
+  if(точка < 0) return null;
+  const база = тип.slice(0, точка), имя = тип.slice(точка + 1);
+  const отбросить = ["НаборЗаписей","ТабличнаяЧасть","Ссылка","Запись","Записей",
+                     "Ref","RecordSet","Record","Manager","Object"];
+  let видОбъекта = база;
+  for(const с of отбросить){
+    if(видОбъекта.endsWith(с) && видОбъекта.length > с.length){ видОбъекта = видОбъекта.slice(0, -с.length); break; }
+  }
+  if(S.узлы.has(видОбъекта + "." + имя)) return видОбъекта + "." + имя;
+  if(S.узлы.has(имя)) return имя;
+  return null;
+}
+
+// ---------- поиск ----------
+let таймерПоиска = null;
+document.getElementById("поиск").addEventListener("input", () => {
+  clearTimeout(таймерПоиска);
+  таймерПоиска = setTimeout(искать, 220);
+});
+document.getElementById("вид").addEventListener("change", искать);
+
+async function искать(){
+  const q = document.getElementById("поиск").value.trim();
+  const видОбъекта = document.getElementById("вид").value;
+  if(!q && !видОбъекта){ document.getElementById("список").innerHTML = ""; return; }
+  const p = new URLSearchParams();
+  if(q) p.set("q", q);
+  if(видОбъекта) p.set("type", видОбъекта);
+  p.set("limit", "60");
+  try{
+    const д = await api("/api/search?" + p.toString());
+    const сп = document.getElementById("список");
+    if(!д.nodes.length){ сп.innerHTML = `<li class="пусто">ничего не найдено</li>`; return; }
+    сп.innerHTML = д.nodes.map(n => `
+      <li data-key="${esc(n.key)}">
+        <i class="точка" style="background:${цветВида(n.type)}"></i>
+        <span class="им">${esc(n.name)}</span>
+        <span class="синоним">${esc(n.syn || n.type)}</span>
+      </li>`).join("");
+    [...сп.querySelectorAll("li[data-key]")].forEach(li => {
+      li.onclick = () => показатьГраф(li.dataset.key);
+    });
+  }catch(e){
+    document.getElementById("список").innerHTML = `<li class="пусто">ошибка: ${esc(e.message)}</li>`;
+  }
+}
+
+// ---------- мышь ----------
+// Pointer-события вместо mouse: при быстром движении указатель успевает
+// выйти за пределы холста, и без setPointerCapture события mousemove
+// переставали доходить — полотно «замирало» на середине переноса.
+let жест = null;   // {вид:"панорама"|"узел", узел, смещён, ...}
+const ПОРОГ = 2;    // px, после которых жест считается переносом, а не кликом
+
+// Перенос блока — только по Shift+ЛКМ, ПКМ или средней кнопке. ЛКМ без
+// модификаторов всегда двигает полотно: иначе попытка сдвинуть граф
+// случайно переносила блок, и полотно казалось «залипшим».
+canvas.addEventListener("contextmenu", e => e.preventDefault());
+
+// Начало жеста ловим на документе, а не на холсте: панели висят поверх
+// холста, и нажатие на панель вообще не доходило до обработчика — жест не
+// начинался, и холст выглядел неподвижным. На элементы ввода и кнопки
+// откликаться нельзя, иначе не работают поля и кнопки.
+function можноНачать(e){
+  const t = e.target;
+  if(!t || !t.closest) return true;
+  if(t.closest("input, select, textarea, button, a")) return false;
+  return true;
+}
+
+document.addEventListener("pointerdown", e => {
+  if(жест) return;
+  if(!можноНачать(e)) return;
+  if(e.pointerType === "mouse" && e.button > 2) return;
+  // Блок под указанием ищем сами: указатель может стоять над панелью,
+  // а блок — виден под ней в другой точке, координаты всё равно верные.
+  const уз = узелПод(e);
+  const двигатьБлок = уз && (e.shiftKey || e.button === 1 || e.button === 2);
+  жест = {
+    вид: двигатьБлок ? "узел" : "панорама",
+    узел: уз,
+    x0: двигатьБлок ? уз.x : pan.x,
+    y0: двигатьБлок ? уз.y : pan.y,
+    отX: e.clientX, отY: e.clientY,
+    смещён: false,
+    id: e.pointerId,
+  };
+  // Захват указателя — чтобы события шли даже за пределами окна. Ошибку
+  // глотаем: на синтетических событиях захват недоступен, но перенос
+  // всё равно работает на pointermove по документу.
+  try{ canvas.setPointerCapture(e.pointerId); }catch(_){}
+  S.диагност["нажатие"] = `${e.pointerType||"mouse"} ${двигатьБлок?"блок":"полотно"}`;
+  e.preventDefault();
+}, {passive:false});
+
+document.addEventListener("pointermove", e => {
+  if(!жест) return;
+  const dx = e.clientX - жест.отX, dy = e.clientY - жест.отY;
+  if(!жест.смещён){
+    if(Math.abs(dx) < ПОРОГ && Math.abs(dy) < ПОРОГ) return;
+    // Первый раз преодолели порог — просто разрешаем перенос, но базу
+    // (x0,y0, отX,отY) не меняем. Иначе теряем текущее смещение и полотно
+    // «дергается» обратно в исходное положение.
+    жест.смещён = true;
+    // Не возвращаемся — сразу применяем текущую дельту dx,dy
+  }
+  const dx2 = e.clientX - жест.отX;
+  const dy2 = e.clientY - жест.отY;
+  жест.отX = e.clientX; жест.отY = e.clientY;
+  if(жест.вид === "панорама"){
+    pan.x = жест.x0 + dx2;
+    pan.y = жест.y0 + dy2;
+  }else{
+    const м = view.масштаб;
+    жест.узел.x = жест.x0 + dx2 / м;
+    жест.узел.y = жест.y0 + dy2 / м;
+  }
+  S.диагност["движение"] = `сдвиг ${Math.round(dx2)},${Math.round(dy2)}`;
+  перерисовать();
+}, {passive:false});
+
+function закончитьЖест(e){
+  if(!жест) return;
+  const былКлик = !жест.смещён;
+  const узел = жест.узел;
+  const id = жест.id;
+  жест = null;
+  try{ canvas.releasePointerCapture(id); }catch(_){}
+  // Нажатие и отпускание без смещения по блоку — показать состав, какой бы
+  // вид жеста ни был выбран: при ЛКМ он «панорама», но клик по блоку
+  // всё равно должен показывать его состав.
+  if(былКлик && узел){
+    S.выбранный = узел.key;
+    показатьСостав(узел.key);
+    перерисовать();
+  }
+}
+document.addEventListener("pointerup", закончитьЖест);
+document.addEventListener("pointercancel", закончитьЖест);
+window.addEventListener("blur", () => { жест = null; });
+
+// Страховка для мышиных событий: если браузер или расширение гасит
+// pointer-события, перенос всё равно работает. Помечена в диагностике,
+// чтобы было видно, какой путь сработал.
+document.addEventListener("mousedown", e => {
+  if(жест || !можноНачать(e)) return;
+  const уз = узелПод(e);
+  const двигатьБлок = уз && (e.shiftKey || e.button === 1 || e.button === 2);
+  жест = { вид: двигатьБлок ? "узел" : "панорама", узел: уз,
+           x0: двигатьБлок ? уз.x : pan.x, y0: двигатьБлок ? уз.y : pan.y,
+           отX: e.clientX, отY: e.clientY, смещён: false, id: -1, путь: "mouse" };
+  S.диагност["путь"] = "mouse";
+  e.preventDefault();
+}, {passive:false});
+
+document.addEventListener("mousemove", e => {
+  if(!жест || жест.путь !== "mouse") return;
+  const dx = e.clientX - жест.отX, dy = e.clientY - жест.отY;
+  if(!жест.смещён){
+    if(Math.abs(dx) < ПОРОГ && Math.abs(dy) < ПОРОГ) return;
+    жест.смещён = true;
+    if(жест.вид === "панорама"){
+      жест.x0 = pan.x; жест.y0 = pan.y;
+    }else{
+      жест.x0 = жест.узел.x; жест.y0 = жест.узел.y;
+    }
+    жест.отX = e.clientX; жест.отY = e.clientY;
+    return;
+  }
+  const dx2 = e.clientX - жест.отX, dy2 = e.clientY - жест.отY;
+  жест.отX = e.clientX; жест.отY = e.clientY;
+  if(жест.вид === "панорама"){ pan.x = жест.x0 + dx2; pan.y = жест.y0 + dy2; }
+  else{ const м = view.масштаб;
+        жест.узел.x = жест.x0 + dx2 / м; жест.узел.y = жест.y0 + dy2 / м; }
+  S.диагност["движение"] = `сдвиг ${Math.round(dx2)},${Math.round(dy2)}`;
+  перерисовать();
+}, {passive:false});
+
+document.addEventListener("mouseup", e => {
+  if(жест && жест.путь === "mouse") закончитьЖест(e);
+});
+
+canvas.addEventListener("dblclick", e => {
+  const уз = узелПод(e);
+  if(уз) показатьГраф(уз.key);
+});
+
+canvas.addEventListener("wheel", e => {
+  e.preventDefault();
+  view.масштаб = Math.max(0.15, Math.min(4, view.масштаб * (e.deltaY < 0 ? 1.12 : 1/1.12)));
+  перерисовать();
+}, {passive:false});
+
+function узелПод(e){
+  const W = window.innerWidth, H = window.innerHeight;
+  const mx = (e.clientX - W/2 - pan.x) / view.масштаб;
+  const my = (e.clientY - H/2 - pan.y) / view.масштаб;
+  let ближайший = null;
+  // Сверху вниз: последний нарисованный (ближний к низу экрана) выигрывает.
+  for(const уз of [...S.узлы.values()].sort((a,b) => a.y - b.y)){
+    if(Math.abs(mx - уз.x) <= Ш/2 + 3 && Math.abs(my - уз.y) <= В/2 + 3) ближайший = уз;
+  }
+  return ближайший;
+}
+
+// ---------- старт ----------
+(async function старт(){
+  размеры();
+  try{
+    S.сводка = await api("/api/summary");
+    document.getElementById("сводка").textContent =
+      `объектов ${S.сводка.objects} · рёбер ${S.сводка.edges} · без связей ${S.сводка.withoutLinks}`;
+    const sel = document.getElementById("вид");
+    S.сводка.kinds.forEach(k => {
+      const оп = document.createElement("option");
+      оп.value = k.type; оп.textContent = `${k.type} (${k.linked}/${k.total})`;
+      sel.appendChild(оп);
+    });
+    document.getElementById("легенда").innerHTML =
+      S.сводка.kinds.slice(0,16).map(k =>
+        `<span><i class="точка" style="background:${цветВида(k.type)}"></i>${esc(k.type)}</span>`).join("");
+
+    const д = await api("/api/search?type=Документ&limit=80");
+    const лучший = д.nodes
+      .map(n => ({n, вес:(n.outCount||0)+(n.inCount||0)}))
+      .sort((a,b) => b.вес - a.вес)[0];
+    if(лучший) await показатьГраф(лучший.n.key);
+  }catch(e){
+    document.getElementById("сводка").textContent = "не загрузить: " + e.message;
+  }
+})();
+
+window.S = S;
+window.view = view;
+window.pan = pan;
+window.вписатьВЭкран = вписатьВЭкран;
+</script>
+</body>
+</html>

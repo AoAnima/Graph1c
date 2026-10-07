@@ -1,0 +1,1449 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Граф объектов конфигурации 1С — плоский DOM</title>
+<style>
+  :root{
+    --фон:#0f1116; --панель:#171b23; --рамка:#2a3140; --текст:#dfe6f0;
+    --тусклый:#8794a8; --акцент:#4da3ff; --зелёный:#3fb98c;
+    --узел:#222a39; --узел-выбр:#2c3648;
+  }
+  *{box-sizing:border-box;-webkit-font-smoothing:antialiased;-moz-osx-font-smoothing:grayscale}
+  html,body{margin:0;height:100%;overflow:hidden;background:var(--фон);color:var(--текст);font:13px/1.5 "Segoe UI",system-ui,sans-serif}
+  #canvasWrap{position:relative;height:100vh;overflow:hidden;touch-action:none;
+    background-color:#0f1116;background-image:radial-gradient(circle,rgba(135,148,168,.18) 1px,transparent 1px);
+    background-size:20px 20px}
+  #viewport{position:absolute;inset:0;will-change:transform;transform-origin:0 0}
+  #edges{position:absolute;inset:0;pointer-events:none;overflow:visible}
+  .ребро{fill:none;stroke:rgba(120,134,156,.4);stroke-width:2;pointer-events:stroke}
+  .ребро.подсвет{stroke:rgba(77,163,255,.95);stroke-width:2.6}
+  #nodes{position:absolute;inset:0}
+
+  .панель{position:absolute;background:var(--панель);border:1px solid var(--рамка);border-radius:8px;padding:10px 12px;z-index:5}
+  #слева{left:12px;top:12px;width:min(290px,25vw);display:flex;flex-direction:column;gap:8px;max-height:calc(100vh - 24px);overflow:auto}
+  #справа{right:12px;top:12px;width:min(320px,25vw);max-height:calc(100vh - 24px);overflow:auto;display:none}
+  #снизу{left:12px;bottom:12px;font-size:11px;color:var(--тусклый);padding:6px 10px}
+  #сверху{left:12px;bottom:48px;display:flex;gap:6px;align-items:center;flex-wrap:wrap}
+
+  h1{font-size:14px;margin:0;font-weight:600}
+  .подзаголовок{font-size:11px;color:var(--тусклый);margin:2px 0 0}
+  input[type=text],select{width:100%;background:#0d1015;color:var(--текст);border:1px solid var(--рамка);border-radius:5px;padding:6px 8px;font:inherit}
+  input[type=text]:focus,select:focus{outline:none;border-color:var(--акцент)}
+  label{font-size:11px;color:var(--тусклый);display:block;margin-bottom:3px}
+  .строка{display:flex;gap:8px;align-items:center}
+  .строка>*{flex:1}
+  .кнопка{background:#263041;border:1px solid var(--рамка);color:var(--текст);border-radius:5px;padding:6px 10px;cursor:pointer;font:inherit;text-decoration:none;display:inline-block;white-space:nowrap}
+  .кнопка:hover{background:#31405a}
+
+  #список{max-height:36vh;overflow:auto;margin:0;padding:0;list-style:none}
+  #список li{padding:5px 7px;border-radius:4px;cursor:pointer;display:flex;gap:6px;align-items:baseline}
+  #список li:hover{background:#232c3a}
+  #список .им{font-weight:600;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+  #список .синоним{color:var(--тусклый);font-size:11px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;flex:1;text-align:right}
+  .точка{display:inline-block;width:8px;height:8px;border-radius:50%;flex:none}
+  .секция{margin-top:10px}
+  .секция h3{font-size:11px;text-transform:uppercase;letter-spacing:.5px;color:var(--тусклый);margin:0 0 5px;border-bottom:1px solid var(--рамка);padding-bottom:3px}
+  .член{display:flex;gap:6px;padding:2px 0;align-items:baseline}
+  .член .т{color:var(--тусклый);font-size:11px;margin-left:auto;text-align:right}
+  .пусто{color:var(--тусклый);font-style:italic}
+  #легенда{display:flex;flex-wrap:wrap;gap:4px 10px;font-size:11px;max-height:96px;overflow:auto}
+
+  .узел{position:absolute;width:200px;background:linear-gradient(180deg,#273142 0%,var(--узел) 100%);border:1px solid #3a455a;border-radius:8px;box-shadow:0 8px 24px rgba(0,0,0,.45);user-select:none;-webkit-user-select:none;will-change:left,top;backdrop-filter:saturate(120%);
+    border-left:4px solid var(--цвет-вида,#3b82f6)}
+  .узел.выбран{outline:2px solid var(--акцент);outline-offset:2px;box-shadow:0 12px 32px rgba(77,163,255,.25)}
+  .узел.корневой{box-shadow:0 0 0 1px rgba(77,163,255,.6),0 10px 28px rgba(0,0,0,.5)}
+  /* Развёрнутая нода: связи её уже показаны, помечаем пунктиром. */
+  .узел.развёрнут .узел-фут::after{content:"развёрнут";margin-left:auto;color:var(--акцент)}
+  /* Шапка целиком заливается цветом вида объекта: карточки группируются
+     по типам без чтения подписи. Цвет подставляется из JS в --цвет-вида. */
+  .узел-шапка{display:flex;align-items:center;gap:8px;padding:7px 10px;cursor:grab;
+    border-bottom:1px solid rgba(255,255,255,.06);border-radius:7px 7px 0 0;
+    background:var(--цвет-вида,#3b82f6);box-shadow:inset 0 -14px 18px -14px rgba(0,0,0,.55)}
+  .узел-шапка:active{cursor:grabbing}
+  .узел-метка{display:flex;align-items:center;gap:6px;font-size:11px;font-weight:700;
+    text-transform:uppercase;letter-spacing:.5px;color:#fff;text-shadow:0 1px 2px rgba(0,0,0,.45)}
+  .узел-цвет{width:10px;height:10px;border-radius:50%;background:rgba(255,255,255,.92);
+    box-shadow:0 0 0 1px rgba(0,0,0,.3),0 1px 2px rgba(0,0,0,.4)}
+  .узел.выбран .узел-шапка{filter:saturate(125%) brightness(1.06)}
+  .узел-имя{padding:6px 10px 8px;font-weight:600;font-size:13px;line-height:1.4;word-break:break-word;cursor:grab}
+  .узел-имя:active{cursor:grabbing}
+  .узел-фут{padding:0 10px 8px;font-size:11px;color:var(--тусклый);display:flex;gap:8px}
+  .узел-порт{position:absolute;width:10px;height:10px;border-radius:50%;background:#0f1116;border:2px solid rgba(255,255,255,.4);display:none}
+  .узел:hover .узел-порт{display:block}
+  .узел-порт.лево{left:-5px;top:50%;transform:translateY(-50%)}
+  .узел-порт.право{right:-5px;top:50%;transform:translateY(-50%)}
+
+  /* Кнопка раскрытия в шапке. cursor:pointer и отдельный data-атрибут,
+     чтобы клик по ней не запускал перенос ноды. */
+  .узел-кнопка{margin-left:auto;flex:none;width:20px;height:20px;border-radius:6px;
+    border:1px solid rgba(255,255,255,.35);background:rgba(0,0,0,.22);color:#fff;
+    font-size:13px;line-height:1;cursor:pointer;padding:0;display:flex;
+    align-items:center;justify-content:center;transition:background .12s}
+  .узел-кнопка:hover{background:rgba(0,0,0,.45);border-color:#fff}
+  .узел-кнопка:focus-visible{outline:2px solid #fff;outline-offset:1px}
+
+  /* --- Фокусный режим -------------------------------------------------
+     Основной граф приглушается и остаётся на месте, а раскрытая нода с её
+     соседями выводится поверх отдельным слоем. Приглушение — на #viewport
+     целиком, включая рёбра: иначе линии продолжали бы светиться сквозь
+     фокус и путались с новыми. */
+  /* Переход объявлен в базовом правиле #viewport (ниже по файлу), а
+     приглушение — здесь. Отдельный блок #viewport{transition:...} после
+     этого правила перебивал бы его по специфичности. */
+  #viewport.приглушён{opacity:.16;filter:saturate(30%) blur(1px);pointer-events:none}
+  /* Фокусный слой перехватывает события сам (pointer-events:auto) и панорамируется
+     своим transform — как основной холст. Раньше был pointer-events:none, и все
+     события мыши уходили вниз на приглушённый граф. */
+  #фокусСлой{position:absolute;inset:0;display:none;overflow:hidden;cursor:grab}
+  /* Карточка метода чуть приглушена: в окне методов они и есть содержимое,
+     а не объекты графа, и их не стоит путать с объектами */
+  .ф-узел.ф-метод{opacity:.94}
+  .ф-узел.ф-метод .узел-имя{font-family:'Cascadia Mono',Consolas,monospace;font-size:12px}
+  #фокусСлой.виден{display:block}
+  #фокусСлой.тянем{cursor:grabbing}
+  /* Полотно держим в нулём левом верхнем углу слоя: тогда экранная точка =
+     tx + мировая*s, без промежуточных сдвижков. Иначе вписывание путало
+     мировые и локальные координаты и уводило содержимое за край. */
+  #фокусПолотно{position:absolute;left:0;top:0;width:100%;height:100%;transform-origin:0 0;will-change:transform}
+  /* У фокусных карточек свой размер: они крупнее и без рамки-перетаскивания */
+  /* Фокусная карточка — это обычная .узел. Здесь только то, что отличает её:
+     рамка роли, подсветка центральной и отключённые порты. */
+  .ф-узел{cursor:grab}
+  .ф-узел:active{cursor:grabbing}
+  .ф-узел.ф-центр{box-shadow:0 0 0 2px var(--акцент),0 22px 60px rgba(77,163,255,.35);z-index:6}
+  .ф-узел .узел-порт{display:none!important}
+  .ф-узел.ф-центр{box-shadow:0 0 0 2px var(--акцент),0 22px 60px rgba(77,163,255,.35);z-index:6}
+  .ф-узел.ф-центр .узел-имя{font-size:14px}
+  .ф-роль{display:inline-block;margin:2px 12px 7px;font-size:10px;letter-spacing:.08em;
+    text-transform:uppercase;padding:2px 8px;border-radius:10px;font-weight:700}
+  .ф-входящие .ф-роль{background:rgba(224,106,90,.18);color:#f0a193;border:1px solid rgba(224,106,90,.5)}
+  .ф-исходящие .ф-роль{background:rgba(63,185,140,.18);color:#7fd8b6;border:1px solid rgba(63,185,140,.5)}
+  /* Подпись позиционируется по свободной зоне из JS: при left:50% она
+     наезжала на правую панель состава. */
+  #фокусПодпись{position:absolute;left:0;right:0;top:14px;z-index:9;
+    display:none;align-items:center;justify-content:center;gap:10px;background:var(--панель);
+    border:1px solid var(--рамка);border-radius:10px;padding:7px 12px;
+    font-size:12px;box-shadow:0 6px 20px rgba(0,0,0,.45);pointer-events:auto;
+    max-width:calc(100vw - 40px)}
+  #фокусПодпись.виден{display:flex}
+  #фокусПодпись .з-стороны{display:flex;align-items:center;gap:6px}
+  #фокусПодпись .з-вход{color:#f0a193}
+  #фокусПодпись .з-выход{color:#7fd8b6}
+  #фокусSvg{position:absolute;inset:0;overflow:visible;pointer-events:none}
+  /* Сворачиваемая левая панель: сворачиваем только тело, шапка с названием
+     и кнопкой остаётся — иначе нечем развернуть обратно */
+  .панель#слева{overflow:hidden}
+  .шапка-панели{display:flex;align-items:flex-start;gap:8px}
+  .шапка-панели h1{flex:1}
+  .шапка-панели .кнопка{flex:0 0 auto;padding:2px 8px;font-size:13px;line-height:1.2}
+  #слева.свернута .шапка-панели .кнопка{transform:rotate(-90deg)}
+  #слева.свернута .тело-панели{display:none}
+  /* Поле количества нод в подписи фокуса */
+  .з-поле{display:flex;align-items:center;gap:5px;font-size:11px;color:var(--тусклый);white-space:nowrap}
+  .з-поле input{width:66px;padding:3px 5px;font:inherit;font-size:12px;text-align:center}
+  /* Полоса уровней слева: список открытых нод, клик — возврат к уровню */
+  /* Куча уровней живёт внутри левой панели: обычный поток, не абсолютное
+     позиционирование — иначе приходилось бы угадывать координаты панели */
+  #фокусУровни{width:100%;max-height:320px;margin:2px 0 10px;
+    overflow:auto;border:1px solid var(--рамка);border-radius:7px;
+    padding:7px;display:none}
+  #фокусУровни.виден{display:block}
+  .уровни-заголовок{font-size:10.5px;text-transform:uppercase;letter-spacing:.06em;
+    color:var(--тусклый);margin-bottom:7px}
+  .уровни-строка{display:flex;align-items:center;gap:6px;width:calc(100% - 6px);text-align:left;
+    background:#232c3a;color:var(--текст);border:1px solid transparent;border-left:3px solid #3b4759;
+    border-radius:5px;padding:5px 7px;margin-bottom:4px;font:inherit;font-size:12px;cursor:pointer}
+  .уровни-строка:hover{background:#2f3a4d;border-left-color:#6b7a91}
+  .уровни-строка.текущий{background:#2c3a52;border-color:var(--акцент);border-left-color:var(--акцент);
+    color:#fff;font-weight:600;opacity:1!important}
+  .уровни-номер{flex:0 0 14px;font-size:10.5px;color:var(--тусклый)}
+  .уровни-строка.текущий .уровни-номер{color:var(--акцент)}
+  .уровни-имя{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+  .уровни-подсказ{font-size:10px;color:var(--тусклый);margin-top:7px;line-height:1.35}</style>
+</head>
+<body>
+<div id="canvasWrap">
+  <div id="viewport">
+    <svg id="edges" width="10000" height="10000"></svg>
+    <div id="nodes"></div>
+  </div>
+  <!-- Слой фокусного режима: основной граф лежит под ним и приглушён -->
+  <div id="фокусСлой">
+    <div id="фокусПолотно">
+      <svg id="фокусSvg"></svg>
+      <div id="фокусУзлы"></div>
+    </div>
+  </div>
+  <div id="фокусПодпись">
+    <span id="фокусИмя"></span>
+    <span class="з-стороны з-вход" id="фокусВход"></span>
+    <span class="з-стороны з-выход" id="фокусВыход"></span>
+    <label class="з-поле">нод с каждой стороны
+      <input type="number" id="фНод" value="60" min="1" max="500" step="10">
+    </label>
+    <button class="кнопка" id="фокусВписать">вписать</button>
+    <button class="кнопка" id="фокусЗакрыть">назад</button>
+  </div>
+</div>
+
+<div class="панель" id="слева">
+  <div class="шапка-панели">
+    <h1>Граф объектов конфигурации <span style="color:var(--тусклый);font-weight:400">— DOM 2D</span></h1>
+    <button class="кнопка" id="свернуть" title="Свернуть / развернуть панель">▾</button>
+  </div>
+  <div class="тело-панели">
+  <p class="подзаголовок" id="сводка">загрузка…</p>
+  <!-- Куча открытых уровней: лежит в панели под заголовком, поэтому
+       переезжает вместе с ней и прячется вместе с её сворачиванием -->
+  <div id="фокусУровни"></div>
+  <div>
+    <label>Поиск объекта</label>
+    <input type="text" id="поиск" placeholder="например: РеализацияТоваровУслуг" autocomplete="off">
+  </div>
+  <div class="строка">
+    <div>
+      <label>Вид объекта</label>
+      <select id="вид"><option value="">все</option></select>
+    </div>
+    <div>
+      <label>Глубина</label>
+      <select id="глубина">
+        <option value="1">1 — прямые</option>
+        <option value="2">2 — с соседями</option>
+        <option value="3">3 — глубже</option>
+      </select>
+    </div>
+  </div>
+  <ul id="список"></ul>
+  <div id="легенда"></div>
+  </div>
+</div>
+
+<div class="панель" id="справа">
+  <div class="строка" style="margin-bottom:8px">
+    <strong id="зголовок" style="flex:1;font-size:13px"></strong>
+    <button class="кнопка" id="закрыть">✕</button>
+  </div>
+  <div id="состав"></div>
+</div>
+
+<div class="панель" id="сверху">
+  <button class="кнопка" id="сброс">вписать</button>
+  <button class="кнопка" id="фокус">к выбранному</button>
+  <button class="кнопка" id="масштабПлюс">+</button>
+  <button class="кнопка" id="масштабМинус">−</button>
+  <button class="кнопка" id="масштаб100">100%</button>
+  <a class="кнопка" href="/">3D</a>
+  <a class="кнопка" href="/flat.html">canvas 2D</a>  <a class="кнопка" href="/flat_dom.html">DOM 2D</a>
+  <span id="инфо" style="font:11px 'Segoe UI',sans-serif;color:var(--тусклый);margin-left:4px"></span>
+</div>
+
+<div class="панель" id="снизу">
+  ЛКМ по пустому — панорама · ЛКМ по ноде — тащить · клик по ноде — состав · кнопка ⤢ в шапке — связи ноды: слева входящие, справа исходящие (Esc — закрыть) · двойной клик по ноде — раскрыть её связи · колесо — масштаб
+</div>
+
+<script>
+"use strict";
+
+const S = {
+  сводка:null,
+  узлы:new Map(),
+  связи:[],
+  выбранный:null,
+  цветПоТипу:new Map(),
+  палитра:["#4da3ff","#3fb98c","#e0a54a","#e06a5a","#9a7ae8","#e07ab0","#4ecbc4","#c8d14a","#f08a3c","#7f9bd1","#c76ea8","#5fbf80"],
+  счётчик:0,
+  // Ключи нод, связи которых уже развёрнуты. Нужны для отметки в карточке
+  // и чтобы повторный двойной клик не грузил то же самое заново.
+  развёрнутые:new Set(),
+  диагност:{нажатие:"—",движение:"—",путь:"—"}
+};
+let Ш=200, В=92;
+
+function цветВида(вид){
+  if(!S.цветПоТипу.has(вид)){
+    S.цветПоТипу.set(вид, S.палитра[S.счётчик % S.палитра.length]);
+    S.счётчик++;
+  }
+  return S.цветПоТипу.get(вид);
+}
+
+async function api(p){
+  const r=await fetch(p);
+  if(!r.ok){ let t=r.statusText; try{const j=await r.json(); if(j.error)t=j.error}catch(_){} throw new Error(t);}
+  return r.json();
+}
+function esc(s){ return String(s??"").replace(/[&<>\"]/g,c=>({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;"}[c])); }
+
+const wrap=document.getElementById("canvasWrap"), viewp=document.getElementById("viewport"), nodesEl=document.getElementById("nodes"), edgesEl=document.getElementById("edges");
+const view={tx:0,ty:0,scale:1};
+function применить(){ viewp.style.transform=`translate(${view.tx}px,${view.ty}px) scale(${view.scale})`; }
+применить();
+
+let tx=0,ty=0,scale=1;
+function сетка(n){
+  if(n<=20){Ш=200;В=92} else if(n<=35){Ш=176;В=80} else if(n<=60){Ш=154;В=70} else {Ш=136;В=62}
+}
+function разложить(){
+  const по={};
+  for(const уз of S.узлы.values()){ (по[уз.level||0]=(по[уз.level||0]||[])).push(уз); }
+  const уровни=Object.keys(по).map(Number).sort((a,b)=>a-b);
+  let x=0;
+  const М=10;
+  for(const ур of уровни){
+    const гр=по[ур];
+    for(let вз=0;вз<гр.length;вз+=М){
+      const пор=гр.slice(вз,вз+М);
+      пор.forEach((уз,k)=>{
+        уз.x = x + Ш/2;
+        уз.y = (k - (пор.length-1)/2)*(В+26);
+      });
+      x += Ш+90;
+    }
+  }
+}
+function отрисовать(){
+  nodesEl.innerHTML="";
+  for(const уз of S.узлы.values()){
+    const d=document.createElement("div");
+    d.className="узел"+(уз.key===S.выбранный?" выбран":"")+(уз.корневой?" корневой":"")+(уз.развёрнут?" развёрнут":"");
+    d.dataset.key=уз.key;
+    d.style.left=(уз.x-Ш/2)+"px"; d.style.top=(уз.y-В/2)+"px"; d.style.width=Ш+"px";
+    const цв=цветВида(уз.type);
+    // Цвет вида идёт в переменную --цвет-вида: шапка красится им целиком,
+    // а кружок в шапке стал белым и держит контраст на любом фоне.
+    d.style.setProperty("--цвет-вида", цв);
+    d.innerHTML=`<div class="узел-шапка" data-drag="node"><span class="узел-метка"><span class="узел-цвет"></span>${esc(уз.type)}</span><button class="узел-кнопка" data-модули="${esc(уз.key)}" title="Методы и функции, которые вызывает этот объект">ƒ</button><button class="узел-кнопка" data-раскрыть="${esc(уз.key)}" title="Развернуть связи — входящие слева, исходящие справа">⤢</button></div><div class="узел-имя" data-drag="node">${esc(уз.name)}</div><div class="узел-фут"><span title="входящих связей">вх ${уз.inCount||0}</span><span title="исходящих связей">вых ${уз.outCount||0}</span><span title="уровень от корня">ур ${уз.level||0}</span></div><span class="узел-порт лево"></span><span class="узел-порт право"></span>`;
+    nodesEl.appendChild(d);
+  }
+  перерисоватьРёбра();
+  const всего=S.узлы.size;
+  document.getElementById("инфо").textContent=`узлов ${всего} · рёбер ${S.связи.length} · масштаб ${view.scale.toFixed(2)} · смещение ${Math.round(view.tx)},${Math.round(view.ty)} · ${S.диагност.нажатие} · ${S.диагност.движение}`;
+}
+function перерисоватьРёбра(){
+  edgesEl.innerHTML="";
+  const подсвет=S.выбранный? new Set():null;
+  if(S.выбранный){
+    for(const e of S.связи){ if(e.from===S.выбранный||e.to===S.выбранный) подсвет.add(e.from+">"+e.to); }
+  }
+  for(const e of S.связи){
+    const a=S.узлы.get(e.from), b=S.узлы.get(e.to); if(!a||!b) continue;
+    const к=подсвет && подсвет.has(e.from+">"+e.to);
+    if(!к && S.выбранный) continue;
+    const x1=a.x,y1=a.y,x2=b.x,y2=b.y;
+    let п1={x:x1+Ш/2,y:y1}, п2={x:x2-Ш/2,y:y2}, c1,c2;
+    if(x2>x1+40){ const вып=Math.max(40,(x2-x1)*.4); c1={x:x1+вып,y:y1}; c2={x:x2-вып,y:y2}; }
+    else { п1={x:a.x,y:a.y+В/2}; п2={x:b.x,y:b.y+В/2}; const изг=55+Math.abs(y2-y1)*.12; c1={x:п1.x,y:п1.y+изг}; c2={x:п2.x,y:п2.y+изг}; }
+    const p=document.createElementNS("http://www.w3.org/2000/svg","path");
+    p.setAttribute("d",`M${п1.x},${п1.y} C${c1.x},${c1.y} ${c2.x},${c2.y} ${п2.x},${п2.y}`);
+    p.setAttribute("class","ребро"+(к?" подсвет":""));
+    edgesEl.appendChild(p);
+  }
+}
+
+// цельПоТипу переводит имя типа реквизита в ключ объекта графа:
+// «СправочникСсылка.Контрагенты» -> «Справочник.Контрагенты».
+function цельПоТипу(тип){
+  if(!тип) return null;
+  const точка=тип.indexOf(".");
+  if(точка<0) return null;
+  const база=тип.slice(0,точка), имя=тип.slice(точка+1);
+  const отбросить=["НаборЗаписей","ТабличнаяЧасть","Ссылка","Запись","Записей","Ref","RecordSet","Record","Manager","Object"];
+  let видОбъекта=база;
+  for(const с of отбросить){
+    if(видОбъекта.endsWith(с) && видОбъекта.length>с.length){
+      видОбъекта=видОбъекта.slice(0,-с.length);
+      break;
+    }
+  }
+  if(S.узлы.has(видОбъекта+"."+имя)) return видОбъекта+"."+имя;
+  if(S.узлы.has(имя)) return имя;
+  return null;
+}
+
+// показатьСостав наполняет правую панель составом объекта: реквизиты,
+// измерения, ресурсы, табличные части и значения перечисления.
+async function показатьСостав(ключ){
+  let д;
+  try{ д=await api("/api/object?key="+encodeURIComponent(ключ)); }
+  catch(e){
+    document.getElementById("состав").innerHTML=`<div class="пусто">${esc(e.message)}</div>`;
+    document.getElementById("справа").style.display="block";
+    return;
+  }
+  const n=д.node;
+  document.getElementById("зголовок").innerHTML=
+    `<i class="точка" style="background:${цветВида(n.type)}"></i> ${esc(n.name)}`;
+
+  const блок=(заголовок,список)=>{
+    if(!список||!список.length) return "";
+    const строки=список.map(ч=>{
+      let переход="";
+      const цель=ч.type? цельПоТипу(ч.type):null;
+      if(цель) переход=` <span data-go="${esc(цель)}" style="color:var(--акцент);cursor:pointer">&rarr;</span>`;
+      return `<div class="член"><span>${esc(ч.name)}</span><span class="т">${esc(ч.type||"")}${переход}</span></div>`;
+    }).join("");
+    return `<div class="секция"><h3>${заголовок} (${список.length})</h3>${строки}</div>`;
+  };
+
+  document.getElementById("состав").innerHTML=
+    `<div class="подзаголовок">${esc(n.type)}${n.syn?" &middot; "+esc(n.syn):""}</div>`+
+    `<div class="подзаголовок" style="margin-top:4px">входящих связей: ${n.inCount||0}, исходящих: ${n.outCount||0}</div>`+
+    блок("Реквизиты",д.attributes)+
+    блок("Измерения",д.dimensions)+
+    блок("Ресурсы",д.resources)+
+    блок("Табличные части",д.tableParts)+
+    блок("Значения перечисления",д.enumValues);
+
+  document.getElementById("справа").style.display="block";
+  document.querySelectorAll("#состав [data-go]").forEach(э=>{
+    э.onclick=()=>показатьГраф(э.dataset.go);
+  });
+}
+
+async function показатьГраф(корень){
+  const гл=parseInt(document.getElementById("глубина").value,10);
+  let д; try{ д=await api(`/api/graph?root=${encodeURIComponent(корень)}&depth=${гл}&max=120`); }catch(e){ document.getElementById("сводка").textContent="ошибка: "+e.message; return; }
+  if(!д.nodes.length){ document.getElementById("сводка").textContent="не найдено: "+корень; return; }
+  S.узлы.clear(); S.связи=[];
+  сетка(д.nodes.length);
+  for(const уз of д.nodes){ уз.корневой=уз.key===корень; S.узлы.set(уз.key,уз); }
+  for(const e of д.edges){ if(S.узлы.has(e.from)&&S.узлы.has(e.to)) S.связи.push(e); }
+  разложить(); S.выбранный=корень; показатьСостав(корень); вписать();
+}
+
+function вписать(){
+  const узл=[...S.узлы.values()]; if(!узл.length) return;
+  let minX=1e9,maxX=-1e9,minY=1e9,maxY=-1e9;
+  for(const уз of узл){ minX=Math.min(minX,уз.x-Ш/2); maxX=Math.max(maxX,уз.x+Ш/2); minY=Math.min(minY,уз.y-В/2); maxY=Math.max(maxY,уз.y+В/2); }
+  const лев=document.getElementById("слева").offsetWidth+16, прав=document.getElementById("справа").offsetWidth+16;
+  const достX=Math.max(200,innerWidth-лев-прав), достY=Math.max(200,innerHeight-120);
+  const s=Math.max(.4,Math.min(1.2, достX/(maxX-minX||1), достY/(maxY-minY||1)));
+  view.scale=s; view.tx=лев + (достX - (maxX+minX)*s)/2; view.ty=60 + (достY - (maxY+minY)*s)/2;
+  применить(); отрисовать();
+}
+
+document.getElementById("сброс").onclick=вписать;
+document.getElementById("масштабПлюс").onclick=()=>{view.scale=Math.min(2,view.scale*1.15); применить(); отрисовать();}
+document.getElementById("масштабМинус").onclick=()=>{view.scale=Math.max(.25,view.scale/1.15); применить(); отрисовать();}
+document.getElementById("масштаб100").onclick=()=>{view.scale=1; применить(); отрисовать();}
+document.getElementById("фокус").onclick=()=>{
+  const уз=S.узлы.get(S.выбранный); if(!уз) return;
+  view.tx=innerWidth/2 - уз.x*view.scale; view.ty=innerHeight/2 - уз.y*view.scale; применить(); отрисовать();
+};
+document.getElementById("закрыть").onclick=()=>{document.getElementById("справа").style.display="none"; S.выбранный=null; отрисовать();};
+
+let жест=null;
+const ПОРОГ=2;   // px: после этого жест считается переносом, а не кликом
+
+// можноНачать запрещает начинать перенос на полях ввода и кнопках —
+// иначе перенос полотна перехватывал бы ввод в поиск.
+function можноНачать(e){
+  const t = e.target;
+  if(!t || !t.closest) return true;
+  // Кнопки и поля ввода — не часть холста. Особенно важно исключить button:
+  // иначе обработчик ниже делал setPointerCapture на холсте, указатель
+  // уходил в wrap, и браузер считал click по общему предку — на холст.
+  // Кнопка «закрыть» фокуса нажималась, но её onclick не срабатывал.
+  if(t.closest("input,select,textarea,button,a")) return false;
+  // Всё, что внутри панелей, тоже не холст: нажатие на «вписать» или «100%»
+  // сбрасывало выделение ноды и прятало состав.
+  if(t.closest(".панель")) return false;
+  if(t.closest("[data-раскрыть],[data-модули]")) return false;
+  // Фокусный слой обрабатывает мышь сам.
+  if(t.closest("#фокусСлой")) return false;
+  return true;
+}
+
+// Клик по кнопке раскрытия. Слушатель на документе и capture=true: кнопка
+// пересоздаётся при каждой отрисовке, поэтому навешивать onclick на неё
+// в разметке бессмысленно.
+document.addEventListener("click", e=>{
+  // Кнопка «ƒ» — окно методов объекта. Проверяем её раньше ⤢: обе висят
+  // в шапке карточки, и порядок в одном обработчике избавляет от лишнего
+  // селектора на каждой карточке.
+  const кнопкаМодулей = e.target.closest ? e.target.closest("[data-модули]") : null;
+  if(кнопкаМодулей){
+    e.preventDefault();
+    e.stopPropagation();
+    const ключ = кнопкаМодулей.dataset.модули;
+    const узел = S.узлы.get(ключ)
+              || (Ф.уровни[Ф.тек] && Ф.уровни[Ф.тек].описания[ключ]
+                  ? Object.assign({key: ключ}, Ф.уровни[Ф.тек].описания[ключ]) : null)
+              || {key: ключ, name: ключ.split(".").pop() || ключ};
+    открытьМодули(узел);
+    return;
+  }
+  const кнопка = e.target.closest ? e.target.closest("[data-раскрыть]") : null;
+  if(!кнопка) return;
+  e.preventDefault();
+  e.stopPropagation();
+  const ключ = кнопка.dataset.раскрыть;
+  // ⤢ внутри фокуса открывает новый УРОВЕНЬ (вложенность), а с основного
+  // холста — начинает историю заново.
+  const внутриФокуса = !!(e.target.closest && e.target.closest("#фокусУзлы"));
+  // Сосед может отсутствовать в S.узлы: в фокусе он приходит из описания
+  // уровня, иначе кнопка молча ничего не делает.
+  const ур = Ф.уровни[Ф.тек];
+  const опис = ур ? ур.описания[ключ] : null;
+  const узел = S.узлы.get(ключ)
+           || (опис ? {key:ключ, type:опис.type, name:опис.name, syn:опис.syn} : null)
+           || {key: ключ, name: ключ.split(".").pop() || ключ};
+  открытьФокус(узел, внутриФокуса);
+}, true);
+
+// Escape закрывает фокус — привычное поведение для режима поверх холста.
+document.addEventListener("keydown", e=>{
+  if(e.key === "Escape" && Ф.уровни.length) закрытьФокус();
+});
+
+// нодаПод указателем. Ищем по .узел, а не по data-drag: на самой ноде есть
+// шапка и имя с data-drag, но клик может прийти и по рамке.
+function нодаПод(e){
+  const el = e.target && e.target.closest ? e.target.closest(".узел") : null;
+  if(!el) return null;
+  return S.узлы.get(el.dataset.key) || null;
+}
+
+// ЛКМ по ноде — тащить ноду. ЛКМ по пустому месту — панорама.
+// Shift+ЛКМ, ПКМ или средняя кнопка по ноде — тоже тащить ноду (дублируем
+// правило, чтобы перенос блока был доступен без Shift).
+document.addEventListener("pointerdown", e=>{
+  if(жест || !можноНачать(e)) return;
+  if(e.pointerType==="mouse" && e.button>2) return;
+
+  const уз = нодаПод(e);
+  const вид = уз ? "узел" : "панорама";
+
+  жест = {
+    вид,
+    узел: уз,
+    x0: уз ? уз.x : view.tx,
+    y0: уз ? уз.y : view.ty,
+    отX: e.clientX,
+    отY: e.clientY,
+    смещён: false,
+    id: e.pointerId,
+  };
+
+  try{ wrap.setPointerCapture(e.pointerId); }catch(_){}
+  S.диагност.нажатие = вид==="узел" ? "блок" : "полотно";
+  e.preventDefault();
+}, {passive:false});
+
+document.addEventListener("pointermove", e=>{
+  if(!жест) return;
+  const dx=e.clientX-жест.отX, dy=e.clientY-жест.отY;
+  if(!жест.смещён){
+    if(Math.abs(dx)<ПОРОГ&&Math.abs(dy)<ПОРОГ) return;
+    жест.смещён=true;
+  }
+  if(жест.вид==="панорама"){
+    view.tx = жест.x0 + dx;
+    view.ty = жест.y0 + dy;
+    применить();
+  }else{
+    жест.узел.x = жест.x0 + dx/view.scale;
+    жест.узел.y = жест.y0 + dy/view.scale;
+    const el=nodesEl.querySelector(`.узел[data-key='${жест.узел.key}']`);
+    if(el){ el.style.left=(жест.узел.x-Ш/2)+"px"; el.style.top=(жест.узел.y-В/2)+"px"; }
+    перерисоватьРёбра();
+  }
+  S.диагност.движение=`${Math.round(dx)},${Math.round(dy)}`;
+}, {passive:false});
+
+// Отслеживаем второй клик сами. Событие dblclick браузера здесь бесполезно:
+// отрисовать() пересоздаёт карточки через innerHTML, и между первым и вторым
+// кликом элемент, по которому кликнули, уничтожается. Браузер видит клик по
+// двум разным элементам и двойным кликом его не считает — поэтому раньше
+// раскрытие не срабатывало никогда.
+const ПАУЗА_ДВОЙНОГО = 450;   // мс между кликами, после которых это «двойной»
+let последнийКлик = {ключ:null, когда:0};
+
+function закончить(e){
+  if(!жест) return;
+  const былКлик=!жест.смещён;
+  const узел=жест.узел;
+  const id=жест.id;
+  жест=null;
+  try{ wrap.releasePointerCapture(id); }catch(_){}
+
+  if(!былКлик) return;   // это был перенос — состав здесь ни при чём
+
+  if(узел){
+    const теперь = performance.now();
+    const этоВторойКлик =
+      последнийКлик.ключ === узел.key &&
+      (теперь - последнийКлик.когда) < ПАУЗА_ДВОЙНОГО;
+    последнийКлик = {ключ:узел.key, когда:теперь};
+
+    if(этоВторойКлик){
+      последнийКлик = {ключ:null, когда:0};   // третий клик считаем первым
+      раскрытьСвязи(узел);
+      return;
+    }
+    // Одиночный клик по ноде: выделяем её и показываем состав.
+    S.выбранный = узел.key;
+    показатьСостав(узел.key);
+    отрисовать();
+  }else{
+    // Клик по пустому месту: снимаем выделение и прячем состав. Счётчик
+    // двойного клика тоже сбрасываем — иначе клик по пустому между двумя
+    // кликами по ноде превратился бы в «двойной».
+    последнийКлик = {ключ:null, когда:0};
+    S.выбранный = null;
+    document.getElementById("справа").style.display="none";
+    отрисовать();
+  }
+}
+document.addEventListener("pointerup", закончить);
+document.addEventListener("pointercancel", закончить);
+window.addEventListener("blur", ()=>{жест=null;});
+
+// ---------- фокусный режим ----------
+// Основной граф остаётся на месте и приглушается, а выбранная нода с её
+// непосредственными соседями выводится отдельным слоем поверх: входящие
+// слева, исходящие справа. Так видно, кто на объект ссылается и на кого
+// он ссылается сам, не теряя из виду общую картину.
+const Ф = {
+  // Стек открытых уровней. Раскрытие ноды внутри фокуса добавляет уровень,
+  // «закрыть» снимает верхний, клик по списку уровней переходит к нужному.
+  уровни:[], тек:-1,
+  карточки:new Map(), позиции:new Map(), рёбра:[],
+  tx:0, ty:0, s:1,
+  габарит:null,
+};
+
+// Габариты фокусных карточек — на уровне модуля: их использует и раскладка,
+// и обработчик переноса карточек. Локальные переменные открытьФокус были
+// недоступны передвинутьРёбраФокуса: она падала с «ФШ is not defined», и
+// рёбра не следовали за перетаскиваемой карточкой.
+let ФШ = 210, ФВ = 92, ПРОБЕЛ = 22;
+const КРАЙ = 24;                        // минимальный зазор от края окна
+// Ширина центральной карточки фокуса. Уменьшается на узких окнах, поэтому
+// переменная, а не константа: ею пользуются раскладка, отрисовка и рёбра,
+// и значения у них должны совпадать.
+let ЦЕНТРШ = 300;
+
+// применитьФокус двигает полотно фокуса. Отдельное состояние, а не общий
+// transform с основным графом: приглушённый граф трогать нельзя.
+function применитьФокус(){
+  document.getElementById("фокусПолотно").style.transform =
+    `translate(${Ф.tx}px, ${Ф.ty}px) scale(${Ф.s})`;
+}
+
+// Свободная зона фокуса: между панелями и под шапкой. Панели лежат поверх
+// слоя (у них z-index), поэтому раскладывать во всё окно нельзя — карточки
+// у краёв оказывались накрыты и не нажимались. Список уровней тоже занимает
+// место, поэтому он тоже вычитается.
+function свободнаяЗона(){
+  const левEl = document.getElementById("слева");
+  const правEl = document.getElementById("справа");
+  // Куча уровней лежит внутри левой панели, поэтому отдельного вычета для
+  // неё не нужно: правый край панели и так задаёт границу.
+  const лев = (левEl.offsetWidth ? левEl.getBoundingClientRect().right : 0) + 16;
+  const прав = (правEl.style.display === "none" || !правEl.offsetWidth)
+    ? innerWidth - 16 : правEl.getBoundingClientRect().left - 16;
+  return {лево: лев, право: Math.max(лев + 120, прав), верх: 60, низ: innerHeight - 90};
+}
+
+// ПоказатьФокус центрирует центральную карточку, НЕ вписывая всё содержимое.
+// Так подписи остаются читаемыми: у Справочник.Организации 327 входящих, и
+// вписывание давало бы масштаб 0.2. Дальше холст двигается и масштабируется
+// колесом, а кнопка «вписать» подгоняет всё по запросу.
+function показатьФокус(){
+  const з = свободнаяЗона();
+  const центр = Ф.позиции.get(Ф.текущийКлюч);
+  if(!центр) return;
+  const мас = 1;
+  Ф.s = мас;
+  Ф.tx = Math.round(з.лево + (з.право - з.лево) / 2 - центр.x * мас);
+  Ф.ty = Math.round(з.верх + (з.низ - з.верх) / 2 - центр.y * мас);
+  применитьФокус();
+}
+
+// вписатьФокус по кнопке: подгоняет всё содержимое, но не ниже читаемого
+// предела — иначе подписи превращаются в пиксели.
+function вписатьФокус(){
+  if(!Ф.габарит) return;
+  const з = свободнаяЗона();
+  const ширина = Math.max(120, з.право - з.лево);
+  const высота = Math.max(120, з.низ - з.верх);
+  const s = Math.min(1, ширина / Ф.габарит.ширина, высота / Ф.габарит.высота);
+  Ф.s = Math.max(0.35, s);
+  Ф.tx = Math.round(з.лево + ширина / 2 - Ф.габарит.центрX * Ф.s);
+  Ф.ty = Math.round(з.верх + высота / 2 - Ф.габарит.центрY * Ф.s);
+  применитьФокус();
+}
+
+// снятьУровень закрывает фокус целиком.
+function снятьФокус(){
+  Ф.уровни = [];
+  Ф.тек = -1;
+  Ф.карточки.clear();
+  Ф.позиции.clear();
+  Ф.рёбра = [];
+  Ф.габарит = null;
+  // Чистим и DOM слоя: скрытые карточки оставались в документе и попадали
+  // под селекторы вроде .узел, которых касается и основной холст.
+  document.getElementById("фокусУзлы").innerHTML = "";
+  document.getElementById("фокусSvg").innerHTML = "";
+  document.getElementById("фокусСлой").classList.remove("виден");
+  document.getElementById("фокусПодпись").classList.remove("виден");
+  document.getElementById("фокусУровни").classList.remove("виден");
+  document.getElementById("viewport").classList.remove("приглушён");
+  // Возвращаем строку сводки к основному графу: пока окно фокуса открыто,
+  // её переписывают уровни, и после закрытия оставалось чужое сообщение.
+  document.getElementById("сводка").textContent =
+    `в графе узлов ${S.узлы.size} · рёбер ${S.связи.length}`
+    + (S.развёрнутые.size ? ` · раскрыто ${S.развёрнутые.size}` : "");
+}
+
+// закрытьФокус — шаг назад: снимает верхний уровень, а если он один,
+// закрывает фокус целиком. Это «закрыть» и Esc в панели уровней.
+function закрытьФокус(){
+  if(Ф.уровни.length > 1){
+    Ф.уровни.pop();
+    показатьУровень(Ф.уровни.length - 1);
+    return;
+  }
+  снятьФокус();
+}
+
+// показатьУровень перерисовывает содержимое по сохранённому уровню.
+function показатьУровень(индекс){
+  Ф.тек = индекс;
+  const ур = Ф.уровни[индекс];
+  if(!ур) return;
+  Ф.текущийКлюч = ур.узел.key;
+  нарисоватьУровень();
+  показатьФокус();
+  отрисоватьУровни();
+}
+
+async function открытьФокус(узел, добавитьУровень){
+  let д;
+  try{
+    // Именно /api/neighbors, а не обход с depth=1: обход идёт только по
+    // исходящим рёбрам, и у объекта вроде Справочник.Валюты (87 входящих,
+    // 0 исходящих) он возвращал один узел — левая колонка выходила пустой.
+    д = await api("/api/neighbors?key=" + encodeURIComponent(узел.key));
+  }catch(e){
+    document.getElementById("сводка").textContent = "ошибка: " + e.message;
+    return;
+  }
+
+  // Сколько нод показывать с каждой стороны — задаёт пользователь полем.
+  const поле = document.getElementById("фНод");
+  const лимит = поле ? Math.max(1, parseInt(поле.value, 10) || 60) : 60;
+  // Сбрасываем перенос строк в две строки: на очень узких окнах карточки
+  // ужимались до 110 px, и длинные имена занимали по четыре строки.
+  ФШ = 210; ЦЕНТРШ = 300; ФВ = 92;
+
+  const уровень = {
+    узел: узел,
+    входящие: д.incoming || [],
+    исходящие: д.outgoing || [],
+    описания: д.descriptions || {},
+    обрезано: {влево:0, вправо:0},
+  };
+
+  if(добавитьУровень && Ф.уровни.length){
+    // Раскрытие изнутри фокуса: обрезаем всё, что было после текущего
+    // уровня, как в истории браузера, и кладём новый сверху.
+    Ф.уровни.length = Ф.тек + 1;
+    Ф.уровни.push(уровень);
+  }else{
+    // Открытие с основного холста: начинаем историю заново.
+    снятьФокус();
+    Ф.уровни.push(уровень);
+  }
+  показатьУровень(Ф.уровни.length - 1);
+}
+
+// разложитьУровень раскладывает ноды уровня: входящие колонками слева,
+// исходящие справа, центральная карточка посередине. Возвращает карту
+// «ключ → положение».
+function разложитьУровень(ур){
+  const положения = new Map();
+  const зона = свободнаяЗона();
+  const центрY = (зона.верх + зона.низ) / 2;
+  const доступно = Math.max(160, (зона.право - зона.лево) / 2 - КРАЙ);
+  const зазор = 16;
+
+  // Отступ до колонки считаем от половины центральной карточки: центральная
+  // вдвое шире соседних и при узкой зоне накрывала бы колонки.
+  let ОТСТУП = Math.max(ЦЕНТРШ / 2 + зазор, Math.min(доступно - ФШ, 420));
+
+  // Сколько карточек помещается по вертикали.
+  const вместимость = Math.max(3, Math.floor((зона.низ - зона.верх) / (ФВ + ПРОБЕЛ)));
+  const лимит = Math.max(4, parseInt(document.getElementById("фНод").value, 10) || 60);
+  ур.обрезано.влево = Math.max(0, ур.входящие.length - лимит);
+  ур.обрезано.вправо = Math.max(0, ур.исходящие.length - лимит);
+  const слева = ур.входящие.slice(0, лимит);
+  const справа = ур.исходящие.slice(0, лимит);
+  // Кладём обрезанные списки в уровень: отрисовка идёт по ним, а не по
+  // полным. Раньше она обходила все 213 входящих и брала положение у тех,
+  // кому раскладка его не дала, — падало «Cannot read properties of
+  // undefined (reading 'сторона')», и уровень оставался без имени.
+  ур.слева = слева;
+  ур.справа = справа;
+
+  // Центр смещаем к середине зоны, если одна сторона шире другой: иначе
+  // карточки у краёв уезжают под панели. Смещение считаем только когда
+  // карточки есть с обеих сторон: в окне методов слева их нет вовсе, и
+  // поправка на разницу колонок уводила центральную карточку за край.
+  const колонокСлева = Math.ceil(слева.length / вместимость);
+  const колонокСправа = Math.ceil(справа.length / вместимость);
+  const сдвиг = (колонокСлева && колонокСправа)
+    ? Math.max(0, (колонокСправа - колонокСлева) * (ФШ + зазор) / 2) : 0;
+  const центрX = (зона.лево + зона.право) / 2 + сдвиг;
+
+  const колонка = (список, сторона) => {
+    if(!список.length) return;
+    let номер = 0;
+    for(let взято = 0; взято < список.length; взято += вместимость, номер++){
+      const порция = список.slice(взято, взято + вместимость);
+      const стартY = Math.max(ФВ / 2 + КРАЙ, центрY - порция.length * (ФВ + ПРОБЕЛ) / 2 + ФВ / 2);
+      порция.forEach((ключ, i) => {
+        положения.set(ключ, {
+          x: центрX + сторона * (ОТСТУП + номер * (ФШ + зазор) + ФШ / 2),
+          y: стартY + i * (ФВ + ПРОБЕЛ),
+          сторона,
+        });
+      });
+    }
+  };
+  колонка(слева, -1);
+  колонка(справа, +1);
+  положения.set(ур.узел.key, {x: центрX, y: центрY, сторона:0});
+  return положения;
+}
+
+// нарисоватьУровень строит DOM текущего уровня: рёбра, карточки, полосу
+// уровней. Раскладка заново вычисляется при каждом показе — иначе
+// возвращённый уровень терял бы позиции.
+function нарисоватьУровень(){
+  const ур = Ф.уровни[Ф.тек];
+  if(!ур) return;
+  const слой = document.getElementById("фокусСлой");
+  const подпись = document.getElementById("фокусПодпись");
+  const полоса = document.getElementById("фокусУровни");
+
+  // Показываем слой ДО измерений: у скрытого элемента высота карточек равна
+  // нулю, и расталкивание мерило бы по запасной величине.
+  слой.classList.add("виден");
+  подпись.classList.add("виден");
+
+  const положения = разложитьУровень(ур);
+  Ф.карточки.clear();
+  Ф.позиции.clear();
+  Ф.рёбра = [];
+
+  // Рёбра от центра к соседям.
+  const центр = положения.get(ур.узел.key);
+  const svg = document.getElementById("фокусSvg");
+  svg.innerHTML = "";
+  for(const [ключ, п] of положения){
+    if(п.сторона === 0) continue;
+    const путь = document.createElementNS("http://www.w3.org/2000/svg","path");
+    const x1 = центр.x + (п.сторона < 0 ? ЦЕНТРШ / 2 : -ЦЕНТРШ / 2);
+    const x2 = п.x - п.сторона * (ФШ / 2);
+    const середина = (x1 + x2) / 2;
+    путь.setAttribute("d", `M${x1},${центр.y} C${середина},${центр.y} ${середина},${п.y} ${x2},${п.y}`);
+    путь.setAttribute("fill","none");
+    путь.setAttribute("stroke", п.сторона < 0 ? "rgba(224,106,90,.75)" : "rgba(63,185,140,.75)");
+    путь.setAttribute("stroke-width","2");
+    путь.dataset.сторона = п.сторона < 0 ? "лево" : "право";
+    путь.dataset.сосед = ключ;
+    svg.appendChild(путь);
+    Ф.рёбра.push(ключ);
+  }
+
+  // Карточки: разметка та же, что на основном холсте, включая data-раскрыть.
+  const слойУзлов = document.getElementById("фокусУзлы");
+  слойУзлов.innerHTML = "";
+  const положить = (ключ, п, центрЛи) => {
+    // Описание центральной ноды берём из самого уровня: раскрыть ноду
+    // внутри фокуса можно раньше, чем мы увидим её описание от сервера, и
+    // без этой подстановки в шапке центральной карточки стояло «—».
+    const запасное = центрЛи && ур.узел
+      ? {type: ур.узел.type || "", name: ур.узел.name || ключ,
+         syn: ур.узел.syn, inCount: 0, outCount: 0}
+      : {type: "", name: ключ.split(".").pop() || ключ, inCount: 0, outCount: 0};
+    const н = ур.описания[ключ] || запасное;
+    const этоМетоды = ур.разновидность === "методы";
+    const d = document.createElement("div");
+    d.className = "узел ф-узел" + (центрЛи ? " ф-центр" : "")
+                + (центрЛи ? "" : (п.сторона < 0 ? " ф-входящие" : " ф-исходящие"))
+                + (этоМетоды && !центрЛи ? " ф-метод" : "");
+    d.dataset.фключ = ключ;
+    d.dataset.key = ключ;
+    d.style.left = Math.round(п.x - (центрЛи ? ЦЕНТРШ / 2 : ФШ / 2)) + "px";
+    d.style.top = Math.round(п.y - ФВ / 2) + "px";
+    d.style.width = (центрЛи ? ЦЕНТРШ : ФШ) + "px";
+    d.style.setProperty("--цвет-вида", цветВида(н.type) || "#3b82f6");
+    // В окне методов карточка показывает, где метод объявлен, а не то,
+    // ссылается ли на объект нода: связь тут «объект вызывает метод».
+    const роль = центрЛи ? "" : (этоМетоды
+      ? `<span class="ф-роль">${н.syn || "метод платформы"}</span>`
+      : `<span class="ф-роль">${п.сторона < 0 ? "ссылается на него" : "он ссылается"}`
+        + `${ур.входящие.includes(ключ) && ур.исходящие.includes(ключ) ? " · и наоборот" : ""}</span>`);
+    // Кнопки на карточке метода не нужны: объектом он не является и раскрывать
+    // нечего. На карточках объектов оставляем обе.
+    const кнопки = этоМетоды ? "" :
+        `<button class="узел-кнопка" data-модули="${esc(ключ)}" title="Методы и функции этого объекта">ƒ</button>`
+      + `<button class="узел-кнопка" data-раскрыть="${esc(ключ)}" title="Связи этого объекта">⤢</button>`;
+    const подписьСчётчиков = этоМетоды
+      ? `<span title="мест вызова в этом объекте">здесь ${н.inCount||0}</span>`
+        + `<span title="мест вызова во всей конфигурации">всего ${н.outCount||0}</span>`
+      : `<span title="входящих связей">вх ${н.inCount||0}</span>`
+        + `<span title="исходящих связей">вых ${н.outCount||0}</span>`;
+    d.innerHTML =
+      `<div class="узел-шапка"><span class="узел-метка"><span class="узел-цвет"></span>${esc(н.type || "—")}</span>`
+      + кнопки + `</div>`
+      + `<div class="узел-имя">${esc(н.name || ключ)}</div>` + роль
+      + `<div class="узел-фут">`
+      + подписьСчётчиков
+      + `</div>`;
+    d.title = центрЛи ? `${ур.узел.type}.${ур.узел.name} — связи объекта`
+                      : (этоМетоды ? `${н.name} — вызывается здесь ${н.inCount||0} раз, в конфигурации ${н.outCount||0}`
+                                   : "Показать состав · двойной клик — раскрыть связи");
+      + подписьСчётчиков
+      + `</div>`;
+    слойУзлов.appendChild(d);
+    Ф.карточки.set(ключ, d);
+    Ф.позиции.set(ключ, {x: п.x, y: п.y, элемент: d, сторона: п.сторона});
+  };
+  // Взаимная связь даёт один ключ в обеих группах — рисуем один раз.
+  const слева = ур.слева.filter(к => !ур.справа.includes(к));
+  for(const ключ of слева) положить(ключ, положения.get(ключ), false);
+  for(const ключ of ур.справа) положить(ключ, положения.get(ключ), false);
+  положить(ур.узел.key, центр, true);
+
+  // Зона считается здесь же: переменная зона есть только внутри
+  // разложитьУровня, и обращение к ней отсюда роняло функцию сразу
+  // после отрисовки карточек — имя уровня и полоса оставались пустыми.
+  const зона = свободнаяЗона();
+  подпись.style.left = Math.round(зона.лево) + "px";
+  подпись.style.right = Math.round(innerWidth - зона.право) + "px";
+  document.getElementById("фокусИмя").textContent = `${ур.узел.type}.${ур.узел.name}`;
+  document.getElementById("фокусВход").textContent = ур.разновидность === "методы"
+    ? `объявлено ${ур.модули.declared.length}` : `← входящих ${ур.входящие.length}`;
+  document.getElementById("фокусВыход").textContent = ур.разновидность === "методы"
+    ? `вызывается методов ${ур.исходящие.length} →` : `исходящих ${ур.исходящие.length} →`;
+  document.getElementById("viewport").classList.add("приглушён");
+
+  const ещё = [];
+  if(ур.обрезано.влево) ещё.push(`скрыто входящих: ${ур.обрезано.влево}`);
+  if(ур.обрезано.вправо) ещё.push(`скрыто ${ур.разновидность === "методы" ? "методов" : "исходящих"}: ${ур.обрезано.вправо}`);
+  const начало = ур.разновидность === "методы"
+    ? `${ур.узел.type}.${ур.узел.name}: модулей ${ур.модули.modules}, мест вызова ${ур.модули.calls}, `
+      + `объявлено ${ур.модули.declared.length}, вызывается ${ур.модули.used.length} разных методов`
+    : `${ур.узел.type}.${ур.узел.name}: слева ${ур.входящие.length} входящих, справа ${ур.исходящие.length} исходящих`;
+  document.getElementById("сводка").textContent =
+    начало
+    + (ещё.length ? " (" + ещё.join(", ") + ")" : "")
+    + ` · уровень ${Ф.тек + 1} из ${Ф.уровни.length}`;
+
+  // Полоса уровней видна, когда их больше одного.
+  полоса.classList.toggle("виден", Ф.уровни.length > 1);
+  развестиНакрытия();
+  показатьФокус();
+  отрисоватьУровни();
+}
+
+// отрисоватьУровни — список открытых уровней сбоку. Клик переходит к уровню.
+// отрисоватьУровни — куча открытых уровней сбоку. Последний открытый лежит
+// СВЕРХУ, как верхняя карточка в стопке: кнопка «назад» снимает именно его,
+// а клик по любой строке возвращает к тому уровню и отбрасывает всё, что
+// выше него, — как переход по истории.
+function отрисоватьУровни(){
+  const полоса = document.getElementById("фокусУровни");
+  // При одном уровне кучи нет: полосу прячем И очищаем, иначе её старые
+// строки остаются в DOM невидимыми, но нажимаемыми с клавиатуры.
+if(Ф.уровни.length <= 1){ полоса.classList.remove("виден"); полоса.innerHTML = ""; return; }
+  const всего = Ф.уровни.length;
+  const строки = [];
+  for(let i = всего - 1; i >= 0; i--){
+    const ур = Ф.уровни[i];
+    const глубина = всего - 1 - i;                       // 0 — самый верхний
+    const отступ = Math.min(глубина, 6) * 9;             // снос вправо: куча уходит вглубь
+    const тусклость = Math.max(0.5, 1 - глубина * 0.09); // нижние глуше
+    const верхний = i === Ф.тек;
+    const мет = ур.разновидность === 'методы';
+    строки.push(
+      '<button class="уровни-строка' + (верхний ? ' текущий' : '') + '"'
+      + ' data-уровень="' + i + '"'
+      + ' style="margin-left:' + отступ + 'px;opacity:' + тусклость.toFixed(2) + '"'
+      + ' title="' + esc(ур.узел.type + "." + ур.узел.name + (мет ? ' — окно методов' : '')) + '">'
+      + '<span class="уровни-номер">' + (мет ? 'ƒ' : (i + 1)) + '</span>'
+      + '<span class="уровни-имя">' + esc(ур.узел.name) + '</span>'
+      + '</button>');
+  }
+  полоса.innerHTML =
+      '<div class="уровни-заголовок">Куча уровней (' + всего + ')</div>'
+    + строки.join("")
+    + '<div class="уровни-подсказ">верхний снимает «назад», клик по строке — возврат</div>';
+  полоса.classList.add("виден");
+}
+document.getElementById("фокусУровни").addEventListener("click", e=>{
+  const строка = e.target.closest("[data-уровень]");
+  if(!строка) return;
+  e.stopPropagation();
+  const индекс = parseInt(строка.dataset.уровень, 10);
+  if(индекс === Ф.тек) return;
+  // Щёлчок по уровню, который уже не в стеке (после сокращения истории),
+  // просто обрезает хвост истории.
+  if(индекс < Ф.уровни.length){
+    Ф.уровни.length = индекс + 1;
+    показатьУровень(индекс);
+  }
+});
+
+// раздвинутьФокус устраняет наезды карточек. Длинное имя переносится на
+// вторую строку, карточка растёт, а шаг между рядами считается по постоянной
+// высоте ФВ — нижняя накрывала верхнюю. Меряем реальные высоты и пишем top
+// ВСЕГДА, а не только при сдвиге: начальный top считался из ФВ, и при
+// совпадении позиций он оставался неверным.
+function раздвинутьФокус(){
+  const колонки = new Map();
+  for(const [ключ, п] of Ф.позиции){
+    const карточка = п.элемент;
+    if(!карточка) continue;
+    const высота = карточка.offsetHeight || ФВ;
+    if(!колонки.has(карточка.style.left)) колонки.set(карточка.style.left, []);
+    колонки.get(карточка.style.left).push(
+      {y: п.y - высота / 2, h: высота, ключ, элемент: карточка});
+  }
+  let сдвинуто = 0;
+  for(const список of колонки.values()){
+    список.sort((a, b) => a.y - b.y);
+    let низ = -1e9;
+    for(const к of список){
+      const верх = Math.max(к.y, низ);
+      const п = Ф.позиции.get(к.ключ);
+      if(п){
+        if(Math.abs(п.y - (верх + к.h / 2)) > 0.5) сдвинуто++;
+        п.y = верх + к.h / 2;
+        к.элемент.style.top = Math.round(верх) + "px";
+      }
+      низ = верх + к.h + ПРОБЕЛ;
+    }
+  }
+  передвинутьРёбраФокуса();
+  return сдвинуто;
+}
+
+// Разводим до упора, между проходами ждём tick: перенос строк браузер
+// считает позже, и карточка оказывается выше замеренной. Именно setTimeout,
+// а не requestAnimationFrame: в невидимой вкладке rAF не срабатывает и
+// await на нём не возвращается.
+async function развестиНакрытия(){
+  for(let попытка = 0; попытка < 6; попытка++){
+    if(раздвинутьФокус() === 0) break;
+    await new Promise(рез => setTimeout(рез, 16));
+  }
+  let minX = 1e9, maxX = -1e9, minY = 1e9, maxY = -1e9;
+  for(const [ключ, п] of Ф.позиции){
+    const ш = ключ === Ф.текущийКлюч ? ЦЕНТРШ / 2 : ФШ / 2;
+    const карточка = Ф.карточки.get(ключ);
+    const в = карточка ? (карточка.offsetHeight || ФВ) : ФВ;
+    minX = Math.min(minX, п.x - ш); maxX = Math.max(maxX, п.x + ш);
+    minY = Math.min(minY, п.y - в / 2); maxY = Math.max(maxY, п.y + в / 2);
+  }
+  Ф.габарит = {
+    minX, maxX, minY, maxY,
+    ширина: maxX - minX + КРАЙ * 2,
+    высота: maxY - minY + КРАЙ * 2,
+    центрX: (minX + maxX) / 2,
+    центрY: (minY + maxY) / 2,
+  };
+}
+
+// передвинутьРёбраФокуса пересчитывает линии по текущим мировым позициям:
+// оба конца берём из Ф.озиций, поэтому линия следует за перетаскиваемой
+// карточкой.
+function передвинутьРёбраФокуса(){
+  const центрП = Ф.позиции.get(Ф.текущийКлюч);
+  if(!центрП) return;
+  const половина = ЦЕНТРШ / 2;
+  for(const путь of document.querySelectorAll("#фокусSvg path")){
+    const сосед = Ф.позиции.get(путь.dataset.сосед);
+    if(!сосед) continue;
+    const сторона = путь.dataset.сторона === "лево" ? -1 : 1;
+    const x1 = центрП.x + сторона * половина;
+    const y1 = центрП.y;
+    const x2 = сосед.x - сторона * (ФШ / 2);
+    const y2 = сосед.y;
+    const середина = (x1 + x2) / 2;
+    путь.setAttribute("d", `M${x1},${y1} C${середина},${y1} ${середина},${y2} ${x2},${y2}`);
+  }
+}
+
+// ---------- мышь фокусного слоя ----------
+// Слой перехватывает события сам и обрабатывает их так же, как основной
+// холст: ЛКМ по пустому — панорама, ЛКМ по карточке — перенос, колесо —
+// масштаб, двойной клик — раскрыть связи на текущем холсте.
+// stopPropagation обязателен: обработчики основного холта висят на
+// document, и без него перенос двигал бы ещё и приглушённый граф.
+const ФП = {вид:null, карточка:null, x0:0, y0:0, стартX:0, стартY:0, смещён:false};
+const фокусСлойEl = document.getElementById("фокусСлой");
+
+фокусСлойEl.addEventListener("pointerdown", e=>{
+  if(ФП.вид !== null) return;
+  if(e.pointerType === "mouse" && e.button > 2) return;
+  // Кнопку ⤢ не захватываем: setPointerCapture уводит указатель в слой,
+  // браузер считает click по общему предку — на слое, и кнопка не срабатывает.
+  if(e.target.closest && e.target.closest("[data-раскрыть]")){ e.stopPropagation(); return; }
+  // Поля и кнопки подписи — не часть холста.
+  if(e.target.closest && e.target.closest("input,button")){ e.stopPropagation(); return; }
+
+  const карточка = e.target.closest ? e.target.closest(".ф-узел") : null;
+  ФП.вид = карточка ? "карточка" : "панорама";
+  ФП.карточка = карточка ? Ф.позиции.get(карточка.dataset.фключ) : null;
+  ФП.x0 = ФП.карточка ? ФП.карточка.x : Ф.tx;
+  ФП.y0 = ФП.карточка ? ФП.карточка.y : Ф.ty;
+  ФП.стартX = e.clientX; ФП.стартY = e.clientY;
+  ФП.смещён = false;
+  if(ФП.вид === "панорама") фокусСлойEl.classList.add("тянем");
+  try{ фокусСлойEl.setPointerCapture(e.pointerId); }catch(_){}
+  e.stopPropagation();
+}, true);
+
+фокусСлойEl.addEventListener("pointermove", e=>{
+  if(ФП.вид === null) return;
+  if(!ФП.смещён){
+    if(Math.hypot(e.clientX - ФП.стартX, e.clientY - ФП.стартY) < ПОРОГ) return;
+    ФП.смещён = true;
+  }
+  // Смещение ОТ ТОЧКИ НАЖАТИЯ. От предыдущего события нельзя: за 30 шагов
+  // по 1 px холст уезжал на 1 px, и работал только быстрый рывок.
+  const dx = e.clientX - ФП.стартX;
+  const dy = e.clientY - ФП.стартY;
+  if(ФП.вид === "панорама"){
+    Ф.tx = ФП.x0 + dx;
+    Ф.ty = ФП.y0 + dy;
+    применитьФокус();
+  }else if(ФП.карточка){
+    ФП.карточка.x = ФП.x0 + dx / Ф.s;
+    ФП.карточка.y = ФП.y0 + dy / Ф.s;
+    ФП.карточка.элемент.style.left = (ФП.карточка.x - ФШ / 2) + "px";
+    ФП.карточка.элемент.style.top = (ФП.карточка.y - ФВ / 2) + "px";
+    передвинутьРёбраФокуса();
+  }
+  e.stopPropagation();
+}, true);
+
+// Двойной клик по карточке фокуса добавляет её исходящие ноды на текущий
+// холст — то же, что двойной клик на основном холсте. Порог такой же, как
+// на основном: считаем второй клик сами, карточка пересоздаётся при
+// каждой отрисовке и браузер двойным кликом её не признаёт.
+let последнийКликФокус = {ключ:null, когда:0};
+const ПАУЗА_ДВОЙНОГО_ФОКУС = 450;
+
+// Закончить щёлк по карточке. Карточку берём из ФП — той, что запомнена на
+// pointerdown, — а НЕ из e.target: слой захватывает указатель, и целью
+// pointerup становится сам слой, где closest(".ф-узел") даёт null. На этом
+// падал закончитьФокус, а вторым следствием не срабатывал двойной клик.
+function закончитьФокус(e){
+  if(ФП.вид === null) return;
+  const былКлик = !ФП.смещён;
+  const карточка = ФП.карточка;
+  фокусСлойEl.classList.remove("тянем");
+  try{ фокусСлойEl.releasePointerCapture(e.pointerId); }catch(_){}
+  ФП.вид = null; ФП.карточка = null;
+  e.stopPropagation();
+  if(!былКлик || !карточка || !карточка.элемент) return;
+  const ключ = карточка.элемент.dataset.фключ;
+  const теперь = performance.now();
+  if(последнийКликФокус.ключ === ключ
+     && (теперь - последнийКликФокус.когда) < ПАУЗА_ДВОЙНОГО_ФОКУС){
+    последнийКликФокус = {ключ:null, когда:0};
+    const уз = S.узлы.get(ключ)
+            || (Ф.уровни[Ф.тек].описания[ключ]
+                ? Object.assign({key: ключ}, Ф.уровни[Ф.тек].описания[ключ]) : null)
+            || {key: ключ, name: ключ.split(".").pop() || ключ};
+    раскрытьВФокусе(уз);
+    return;
+  }
+  последнийКликФокус = {ключ: ключ, когда: теперь};
+  показатьСостав(ключ);
+}
+фокусСлойEl.addEventListener("pointerup", закончитьФокус, true);
+фокусСлойEl.addEventListener("pointercancel", закончитьФокус, true);
+
+фокусСлойEl.addEventListener("wheel", e=>{
+  e.preventDefault();
+  e.stopPropagation();
+  const прямо = (mx, my) => ({x: (mx - Ф.tx) / Ф.s, y: (my - Ф.ty) / Ф.s});
+  const до = прямо(e.clientX, e.clientY);
+  const новое = Math.max(0.2, Math.min(2.5, Ф.s * (e.deltaY < 0 ? 1.12 : 1/1.12)));
+  Ф.s = новое;
+  Ф.tx = e.clientX - до.x * новое;
+  Ф.ty = e.clientY - до.y * новое;
+  применитьФокус();
+}, {passive:false, capture:true});
+
+// Кнопки подписи фокуса. «Назад» снимает верхний уровень, а если он один —
+// закрывает фокус целиком.
+document.getElementById("фокусВписать").onclick = ()=>{ вписатьФокус(); };
+// Сворачивание левой панели. Оно же убирает кучу уровней: она лежит внутри
+// панели, и после сворачивания холст должен уехать в освободившееся место —
+// для этого зону фокуса считаем заново.
+document.getElementById("свернуть").onclick = ()=>{
+  const панель = document.getElementById("слева");
+  панель.classList.toggle("свернута");
+  if(Ф.уровни.length){
+    нарисоватьУровень();
+    показатьФокус();
+  } else {
+    вписать();
+  }
+};
+document.getElementById("фокусЗакрыть").onclick = ()=>{ закрытьФокус(); };
+// Поле количества нод: применяется сразу к открытому уровню — иначе
+// пришлось бы закрывать и открывать фокус заново ради смены числа.
+document.getElementById("фНод").addEventListener("change", ()=>{
+  const поле = document.getElementById("фНод");
+  поле.value = Math.max(1, Math.min(500, parseInt(поле.value, 10) || 60));
+  if(Ф.уровни.length){
+    нарисоватьУровень();
+    document.getElementById("сводка").textContent =
+      "показываем до " + поле.value + " нод с каждой стороны";
+  }
+});
+
+// открытьМодули показывает окно методов и функций, которые вызывает объект.
+// Это отдельный уровень в куче: вернуться можно кнопкой «назад», как и от
+// вложенного раскрытия.
+//
+// Данные приходят из /api/bsl, который читает индекс модулей, собранный
+// командой bslbuild по файлам .bsl из выгрузки конфигурации. Индекса нет —
+// сервер отвечает found:false, и мы пишем причину, а не пустое окно.
+async function открытьМодули(узел){
+  let д;
+  try{
+    д = await api("/api/bsl?key=" + encodeURIComponent(узел.key));
+  }catch(e){
+    document.getElementById("сводка").textContent = "ошибка: " + e.message;
+    return;
+  }
+  if(!д.found){
+    document.getElementById("сводка").textContent =
+      `${узел.type}.${узел.name}: ${д.reason || "нет модулей в индексе"}`;
+    return;
+  }
+
+  const уровень = {
+    узел: узел,
+    разновидность: "методы",
+    входящие: [],
+    исходящие: [],
+    описания: {},
+    обрезано: {влево:0, вправо:0},
+    модули: д,
+  };
+  // Ключ карточки — имя метода: одинаково названные методы разных модулей
+  // здесь и есть одно и то же имя, иначе счётчики расползлись бы.
+  for(const и of д.used){
+    уровень.исходящие.push(и.name);
+    уровень.описания[и.name] = {
+      type: "Метод",
+      name: и.name,
+      syn: и.own ? "свой метод" : (и.declaredIn || "метод платформы"),
+      inCount: и.here,
+      outCount: и.total,
+    };
+  }
+
+  // Открываем изнутри фокуса — уровень кладём в кучу, из основного холста —
+  // история начинается заново.
+  if(Ф.уровни.length && document.getElementById("фокусСлой").classList.contains("виден")){
+    Ф.уровни.length = Ф.тек + 1;
+  }else{
+    снятьФокус();
+  }
+  Ф.уровни.push(уровень);
+  показатьУровень(Ф.уровни.length - 1);
+}
+
+// раскрытьВФокусе добавляет связи ноды на текущий холст фокуса — то же,
+// что двойной клик делает на основном холсте. Уровень не меняется,
+// граф на месте растёт.
+async function раскрытьВФокусе(узел){
+  const ур = Ф.уровни[Ф.тек];
+  if(!ур) return;
+  let д;
+  try{
+    д = await api(`/api/graph?root=${encodeURIComponent(узел.key)}&depth=1&max=200`);
+  }catch(e){
+    document.getElementById("сводка").textContent = "ошибка: " + e.message;
+    return;
+  }
+  // Из ответа берём только исходящие от узла: двойной клик на основном
+  // холсте добавляет связанные с нодой ноды, и здесь то же самое.
+  const цели = д.edges.filter(e => e.from === узел.key);
+  if(!цели.length){
+    document.getElementById("сводка").textContent =
+      `${узел.type}.${узел.name}: исходящих связей в индексе нет`;
+    return;
+  }
+  // Уже показанные не добавляем повторно.
+  const показаны = new Set(Ф.карточки.keys());
+  const новые = [];
+  for(const e of цели){
+    if(e.to === узел.key || показаны.has(e.to)) continue;
+    показаны.add(e.to);
+    новые.push(e.to);
+  }
+  if(!новые.length){
+    document.getElementById("сводка").textContent =
+      `${узел.type}.${узел.name}: все ${цели.length} связанных уже показаны`;
+    return;
+  }
+  // Догружаем описания соседей, чтобы карточки получили тип, имя и счётчики.
+  let описанные = ур.описания;
+  const надо = новые.filter(к => !описанные[к]);
+  if(надо.length){
+    try{
+      for(const ключ of надо){
+        const один = await api("/api/neighbors?key=" + encodeURIComponent(ключ));
+        for(const [к, dsc] of Object.entries(один.descriptions || {})) описанные[к] = dsc;
+      }
+    }catch(_){ /* без описаний карточка просто будет без типа и счётчиков */ }
+  }
+  // Новые ноды становим исходящими текущего уровня и перерисовываем его
+  // целиком: раскладка распределит их по колонкам справа сама, отдельно
+  // считать позиции здесь не нужно — раньше этот расчёт только мешал и
+  // ронял функцию на неинициализированном ур.добавленные.
+  ур.исходящие = ур.исходящие.concat(новые);
+  нарисоватьУровень();
+  document.getElementById("сводка").textContent =
+    `${узел.type}.${узел.name}: добавлено ${новые.length} нод на текущий холст`
+  // Счётчик показанных берём из DOM, а не из карты карточек: в этой точке
+  // внутреннее состояние недоступно, и обращение к нему роняло раскрытие.
+    + ` (показано ${document.querySelectorAll("#фокусУзлы .ф-узел").length})`;
+}
+// раскрытьСвязи добавляет к текущему графу связи узла на глубину из
+// выпадающего списка. Уже показанные ноды остаются на своих местах —
+// в том числе передвинутые мышью, — поэтому граф растёт, а не перерисовывается
+// с нуля. Раньше двойной клик звал показатьГраф(), который заменял весь
+// граф: у ноды без собственных связей он схлопывался до одной карточки.
+async function раскрытьСвязи(узел){
+  const глубина = parseInt(document.getElementById("глубина").value, 10);
+  let д;
+  try{
+    д = await api(`/api/graph?root=${encodeURIComponent(узел.key)}&depth=${глубина}&max=120`);
+  }catch(e){
+    document.getElementById("сводка").textContent = "ошибка: " + e.message;
+    return;
+  }
+  // д.nodes[0] — сам узел. Считаем только действительно новые ноды.
+  const новые = д.nodes.filter(n => n.key !== узел.key && !S.узлы.has(n.key));
+
+  if(!новые.length){
+    // Связи уже показаны: просто отмечаем и сообщаем, что нечего раскрывать.
+    S.развёрнутые.add(узел.key);
+    узел.развёрнут = true;
+    отрисовать();
+    document.getElementById("сводка").textContent =
+      `${узел.type}.${узел.name}: новых связей нет — все уже показаны`;
+    return;
+  }
+
+  // Границы текущего графа: новые ноды ставим правее всего, что уже есть,
+  // чтобы раскрытие не накладывалось на старую раскладку.
+  let правый = -1e9;
+  for(const н of S.узлы.values()) правый = Math.max(правый, н.x);
+
+  // Раскладываем новые ноды колонками справа от старых. Уровень считаем от
+  // уровня раскрываемой ноды, чтобы в подписи читалась глубина.
+  let x = правый + Ш + 90;
+  const вКолонке = 6;
+  for(let взято = 0; взято < новые.length; взято += вКолонке){
+    const порция = новые.slice(взято, взято + вКолонке);
+    порция.forEach((н, k) => {
+      н.корневой = false;
+      н.level = (узел.level || 0) + 1;
+      н.x = x + Ш / 2;
+      н.y = (k - (порция.length - 1) / 2) * (В + 26);
+      S.узлы.set(н.key, н);
+    });
+    x += Ш + 90;
+  }
+
+  // Рёбра добавляем только те, что целиком попали в набор показанных нод.
+  // Счётчик — защита от повторного добавления того же ребра.
+  const есть = new Set(S.связи.map(e => e.from + ">" + e.to));
+  let добавлено = 0;
+  for(const e of д.edges){
+    if(!S.узлы.has(e.from) || !S.узлы.has(e.to)) continue;
+    const к = e.from + ">" + e.to;
+    if(есть.has(к)) continue;
+    есть.add(к);
+    S.связи.push(e);
+    добавлено++;
+  }
+
+  S.развёрнутые.add(узел.key);
+  узел.развёрнут = true;
+  S.выбранный = узел.key;
+
+  // Вписываем, только если новое вылезло за край: иначе вписывание дёргало бы
+  // граф назад при каждом раскрытии.
+  const плохо = x > (view.tx + innerWidth / view.scale);
+  if(плохо){
+    view.tx = левыйКрай(узел) - 40;
+  }
+  if(узел.развёрнут) отрисовать();
+  document.getElementById("сводка").textContent =
+    `${узел.type}.${узел.name}: +${новые.length} объектов, +${добавлено} связей (всего ${S.узлы.size} / ${S.связи.length})`;
+  document.getElementById("справа").style.display = "none";
+  отрисовать();
+}
+
+// левыйКрай нужен, чтобы после раскрытия показать исходную ноду у левой
+// кромки экрана, а новые колонки ушли вправо за её пределы.
+// Имя без пробела: рядом есть локальная переменная левый, и «левый (…)»
+// разбиралось бы как идентификатор, а не вызов.
+function левыйКрай(узел){
+  let самыйЛевый = 1e9;
+  for(const н of S.узлы.values()) самыйЛевый = Math.min(самыйЛевый, н.x);
+  return самыйЛевый - (узел.x - самыйЛевый) / view.scale;
+}
+
+// Слушателя dblclick здесь нет намеренно: см. объяснение у ПАУЗА_ДВОЙНОГО —
+// браузер не считает клики двойными, потому что карточка пересоздаётся.
+// Второй клик обрабатывается в закончить().
+
+wrap.addEventListener("wheel", e=>{
+  e.preventDefault();
+  const rect=wrap.getBoundingClientRect();
+  const mx=e.clientX-rect.left, my=e.clientY-rect.top;
+  const доX=(mx-view.tx)/view.scale, доY=(my-view.ty)/view.scale;
+  view.scale = Math.max(.25, Math.min(2, view.scale*(e.deltaY<0?1.12:1/1.12)));
+  view.tx = mx - доX*view.scale; view.ty = my - доY*view.scale;
+  применить(); отрисовать();
+}, {passive:false});
+
+async function старт(){
+  try{
+    S.сводка=await api("/api/summary");
+    document.getElementById("сводка").textContent=`объектов ${S.сводка.objects} · рёбер ${S.сводка.edges} · без связей ${S.сводка.withoutLinks}`;
+    const sel=document.getElementById("вид");
+    S.сводка.kinds.forEach(k=>{
+      const o=document.createElement("option"); o.value=k.type; o.textContent=`${k.type} (${k.linked}/${k.total})`; sel.appendChild(o);
+    });
+    document.getElementById("легенда").innerHTML=S.сводка.kinds.slice(0,14).map(k=>`<span><i class="точка" style="background:${цветВида(k.type)}"></i>${esc(k.type)}</span>`).join("");
+    const д=await api("/api/search?type=Документ&limit=60");
+    const лучш=д.nodes.map(n=>({n,в:(n.outCount||0)+(n.inCount||0)})).sort((a,b)=>b.в-a.в)[0];
+    if(лучш) await показатьГраф(лучш.n.key); else вписать();
+  }catch(e){ document.getElementById("сводка").textContent="ошибка: "+e.message; }
+}
+старт();
+</script>
+</body>
+</html>

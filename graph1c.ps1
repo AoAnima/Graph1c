@@ -1,0 +1,151 @@
+﻿<#
+    graph1c.ps1 — те же цели, что и в Makefile, но через PowerShell.
+
+    Нужен потому, что make в этой машине не установлен. Скрипт ничего не
+    выдумывает: он вызывает тот же bin\graph1c.exe теми же флагами.
+
+    Файл обязан лежать в UTF-8 с BOM: Windows PowerShell 5.1 читает .ps1
+    без BOM как ANSI, и кириллица в именах и в пути к выгрузке рассыпается.
+
+    Использование:
+        .\graph1c.ps1 ingest
+        .\graph1c.ps1 update
+        .\graph1c.ps1 verify
+        .\graph1c.ps1 ingest -Cfg "..\ДругаяВыгрузка"
+        .\graph1c.ps1 help
+#>
+
+[CmdletBinding()]
+param(
+    # Команда: help, build, update, ingest, verify, counters, probe, apply, test, clean
+    [Parameter(Position = 0)]
+    [string]$Команда = 'help',
+
+    # Каталог XML-выгрузки конфигурации.
+    [string]$Cfg = '..\1С_Конфигурация_УТ10Монарх',
+
+    # Подключение к SurrealDB.
+    # Имена -Namespace/-Database, а не -Ns/-Db: короткое -Db в PowerShell
+    # конфликтует со встроенным псевдонимом -Debug и скрипт не запускается.
+    [string]$Addr      = '127.0.0.1:8000',
+    [string]$User      = 'root',
+    [string]$Pass      = 'root',
+    [string]$Namespace = 'graph1c',
+    [string]$Database  = 'graph1c',
+
+    # Адрес веб-панели.
+    [string]$Listen = '127.0.0.1:8099'
+)
+
+$ErrorActionPreference = 'Stop'
+[Console]::OutputEncoding = [System.Text.UTF8Encoding]::new($false)
+
+$root   = Split-Path -Parent $MyInvocation.MyCommand.Path
+$binary = Join-Path $root 'bin\graph1c.exe'
+$mcp    = Join-Path $root 'bin\graph1c-mcp.exe'
+$web    = Join-Path $root 'bin\graph1c-web.exe'
+$go     = 'C:\go\bin\go.exe'
+
+Set-Location $root
+if (-not (Test-Path $go)) { $go = 'go' }
+
+function Собрать {
+    Write-Host "собираю $binary" -ForegroundColor DarkGray
+    & $go build -o $binary '.\cmd\graph1c'
+    if ($LASTEXITCODE -ne 0) { throw "сборка не удалась: $LASTEXITCODE" }
+}
+
+function СобратьMcp {
+    Write-Host "собираю $mcp" -ForegroundColor DarkGray
+    & $go build -o $mcp '.\cmd\graph1c-mcp'
+    if ($LASTEXITCODE -ne 0) { throw "сборка mcp не удалась: $LASTEXITCODE" }
+}
+
+function СобратьWeb {
+    Write-Host "собираю $web" -ForegroundColor DarkGray
+    & $go build -o $web '.\cmd\graph1c-web'
+    if ($LASTEXITCODE -ne 0) { throw "сборка web не удалась: $LASTEXITCODE" }
+}
+
+# Запустить graph1c с заданными аргументами, предварительно собрав бинарь.
+function Выполнить {
+    param([string[]]$Аргументы)
+    Собрать
+    & $binary @Аргументы
+    if ($LASTEXITCODE -ne 0) { throw "graph1c завершился с кодом $LASTEXITCODE" }
+}
+
+$подключение = @('-addr', $Addr, '-user', $User, '-pass', $Pass, '-ns', $Namespace, '-db', $Database)
+
+switch ($Команда.ToLower()) {
+
+    'help' {
+        Write-Host @"
+graph1c — цели
+
+  .\graph1c.ps1 build     собрать bin\graph1c.exe
+  .\graph1c.ps1 update    обновить граф по новой выгрузке (инкрементально)
+  .\graph1c.ps1 ingest    загрузить всё заново (полная перезагрузка)
+  .\graph1c.ps1 verify    сверить счётчики с фактами
+  .\graph1c.ps1 counters  пересчитать частоты и счётчики
+  .\graph1c.ps1 probe     что лежит в базе
+  .\graph1c.ps1 mcp       запустить MCP-сервер (обычно подключает агент)
+  .\graph1c.ps1 web       запустить веб-панель на $Listen
+  .\graph1c.ps1 apply     применить schema.surql
+  .\graph1c.ps1 test      прогнать тесты
+  .\graph1c.ps1 clean     убрать bin
+
+Путь к выгрузке по умолчанию: $Cfg
+Другой путь: .\graph1c.ps1 ingest -Cfg "..\ДругаяВыгрузка"
+"@
+    }
+
+    'build' { Собрать; СобратьMcp; СобратьWeb }
+
+    # MCP-сервер говорит по stdio: запускать его вручную не нужно, к нему
+    # подключается агент. Здесь он поднимается для проверки вручную.
+    'mcp' {
+        СобратьMcp
+        & $mcp -addr $Addr -user $User -pass $Pass -ns $Namespace -db $Database -cfg $Cfg
+    }
+
+    'mcp-build' { СобратьMcp }
+
+    # Веб-панель: блокирующий вызов, она живёт, пока открыта вкладка.
+    'web' {
+        СобратьWeb
+        & $web -addr $Addr -user $User -pass $Pass -ns $Namespace -db $Database -cfg $Cfg -listen $Listen
+    }
+
+    'web-build' { СобратьWeb }
+
+    'update'   { Выполнить (@('update', '-cfg', $Cfg) + $подключение) }
+    'ingest'   { Выполнить (@('ingest', '-cfg', $Cfg) + $подключение) }
+    'verify'   { Выполнить (@('verify') + $подключение) }
+    'counters' { Выполнить (@('counters') + $подключение) }
+    'probe'    { Выполнить (@('probe') + $подключение) }
+    'apply'    { Выполнить (@('apply', '-cfg', $Cfg) + $подключение) }
+
+    'test' {
+        # Тесты собираются в каталог проекта: запуск .exe из %TEMP% на этой
+        # машине блокируется правами, и go test падает с «Access is denied».
+        & $go test -c -o 'bin\ingest.test.exe' '.\internal\ingest'
+        if ($LASTEXITCODE -ne 0) { throw "не собрался тест" }
+        & '.\bin\ingest.test.exe' '-test.v=true'
+        $код = $LASTEXITCODE
+        Remove-Item 'bin\ingest.test.exe' -ErrorAction SilentlyContinue
+        if ($код -ne 0) { throw "тесты не прошли: $код" }
+    }
+
+    'clean' {
+        if (Test-Path 'bin') { Remove-Item 'bin' -Recurse -Force }
+        New-Item -ItemType Directory -Path 'bin' | Out-Null
+        Write-Host "bin очищен"
+    }
+
+    default {
+        Write-Host "неизвестная команда: $Команда" -ForegroundColor Red
+        Write-Host "доступные: help, build, update, ingest, verify, counters, probe, apply, test, clean"
+        exit 2
+    }
+}
