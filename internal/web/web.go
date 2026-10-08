@@ -270,7 +270,24 @@ func (п *Панель) Обработчик() http.Handler {
 			ошибка(w, fmt.Errorf("нужен параметр key"))
 			return
 		}
-		о, err := п.модулиОбъекта(ключ)
+		о, err := п.модулиОбъекта(ключ, r.URL.Query().Get("form"))
+		if err != nil {
+			ошибка(w, err)
+			return
+		}
+		отдать(w, о)
+	})
+
+	// Формы объекта — отдельная ручка, а не поле в /api/object: у формы своя
+	// кнопка «методы», и список нужен отдельным запросом, а не вместе с
+	// реквизитами.
+	м.HandleFunc("/api/forms", func(w http.ResponseWriter, r *http.Request) {
+		ключ := r.URL.Query().Get("key")
+		if ключ == "" {
+			ошибка(w, fmt.Errorf("нужен параметр key"))
+			return
+		}
+		о, err := п.формы(ключ)
 		if err != nil {
 			ошибка(w, err)
 			return

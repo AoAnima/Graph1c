@@ -247,15 +247,33 @@ json.Unmarshal(ответ, &строки)   // потом строки[0]
 
 | Что | Чем заменить |
 |---|---|
+| `WHERE text ~ "привет"` | `string::contains(text, 'привет')` — оператора `~` нет вообще |
+| `WHERE text LIKE '%привет%'` | `string::contains` либо `string::matches` (регулярка) |
+| начало строки | `string::starts_with(text, '…')`, конец — `string::ends_with` |
 | `UNION ALL` без скобок | отдельные операторы в одном теле |
 | `count(DISTINCT поле)` | `SELECT … GROUP BY поле` и считать в приложении |
 | подзапросы в `FROM` | два запроса или `IN [список]` |
 | `$this`, `$parent` | нет аналога, связи строит приложение |
 | кириллица в идентификаторах | `SELECT … AS caller` вместо `AS вызывает` |
+| `version()` | заголовок ответа: `surreal-version: surrealdb/3.3.0` |
 | `DELETE … LIMIT` | `REMOVE TABLE` или `DELETE` без `LIMIT` |
 
 Кириллица в **значениях** работает. Запрещена только в именах полей и таблиц,
 которые объявляет запрос.
+
+### Про `~` и `LIKE` — проверено на 3.3.0
+
+Оператора `~` в SurrealQL нет: парсер отдаёт `Parse error: Unexpected token
+'~', expected Eof`. `LIKE` тоже не разобран. Работают только функции:
+
+```sql
+SELECT count() AS n FROM cfg_module WHERE string::contains(path,'Forms') GROUP ALL;
+SELECT count() AS n FROM cfg_module WHERE string::matches(path,'/Forms/') GROUP ALL;
+SELECT count() AS n FROM cfg_module WHERE string::starts_with(path,'Documents/ЗаказПокупателя') GROUP ALL;
+```
+
+Проверено на 671 / 599 / 9. `string::matches` — регулярное выражение,
+`string::contains` — вхождение подстроки.
 
 ---
 
@@ -320,6 +338,16 @@ WHERE owner = type::record('cfg_object','Документ.ЗаказПокупа
 -- где вызывается метод
 SELECT module, count() AS call_sites FROM cfg_call
 WHERE in = type::record('cfg_method','ЗаполнитьЗначенияСвойств') GROUP BY module;
+
+-- объявления в модуле конкретной формы (колонка называется method, не name)
+SELECT method, kind, line FROM cfg_declaration
+WHERE module.path = 'Documents/ЗаказПокупателя/Forms/ФормаДокументаУФ/Ext/Form/Module.bsl'
+ORDER BY line;
+
+-- сколько методов в каждой форме объекта: путь модуля и есть связь
+SELECT kind, name, type FROM cfg_member
+WHERE object = type::record('cfg_object','Документ.ЗаказПокупателя')
+  AND kind = 'Форма' ORDER BY name;
 ```
 
 ---
