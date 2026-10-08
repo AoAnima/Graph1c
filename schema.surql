@@ -109,7 +109,9 @@ DEFINE FIELD OVERWRITE kind       ON cfg_method TYPE string DEFAULT '';   -- П�
 DEFINE FIELD OVERWRITE builtin    ON cfg_method TYPE bool   DEFAULT false;
 DEFINE FIELD OVERWRITE calls      ON cfg_method TYPE int    DEFAULT 0;    -- мест вызова во всей конфигурации
 DEFINE FIELD OVERWRITE declared   ON cfg_method TYPE int    DEFAULT 0;    -- объявлений в конфигурации
+DEFINE FIELD OVERWRITE help       ON cfg_method TYPE option<record<help_doc>> DEFAULT NONE; -- описание в справке
 DEFINE INDEX OVERWRITE cfg_method_name ON cfg_method FIELDS name UNIQUE;
+DEFINE INDEX OVERWRITE cfg_method_help ON cfg_method FIELDS help;
 
 -- Где объявлен метод: по строке на объявление. Отдельно от узла, потому что
 -- одноимённый метод может быть объявлен в нескольких модулях, и карточка
@@ -154,44 +156,63 @@ DEFINE INDEX OVERWRITE cfg_call_freq_name ON cfg_call_freq FIELDS name UNIQUE;
 
 -- ──────────────────────────────── Справка платформы ─────────────────────────
 
--- 53 203 документа из .hbk. К графу конфигурации отношения не имеет.
+-- 53 203 документа из .hbk: 26 510 документов, 22 773 шаблона, 3 838 разделов.
+-- Заливается командой help-load из docs.db сборки 1c-mcp-help. К загрузке
+-- конфигурации отношения не имеет: update её не трогает, apply не сносит.
 DEFINE TABLE OVERWRITE help_doc SCHEMAFULL;
 DEFINE FIELD OVERWRITE src     ON help_doc TYPE string;   -- shcntx | 1cv8 | shquery | shlang
 DEFINE FIELD OVERWRITE path    ON help_doc TYPE string;
+DEFINE FIELD OVERWRITE parent  ON help_doc TYPE string DEFAULT '';   -- родитель в дереве справки
+DEFINE FIELD OVERWRITE depth   ON help_doc TYPE int    DEFAULT 0;
 DEFINE FIELD OVERWRITE section ON help_doc TYPE string   DEFAULT '';
 DEFINE FIELD OVERWRITE name    ON help_doc TYPE string;
 DEFINE FIELD OVERWRITE title   ON help_doc TYPE string   DEFAULT '';
-DEFINE FIELD OVERWRITE kind    ON help_doc TYPE string   DEFAULT '';
-DEFINE FIELD OVERWRITE since   ON help_doc TYPE string   DEFAULT '';
+DEFINE FIELD OVERWRITE kind    ON help_doc TYPE string   DEFAULT '';  -- doc | template | categories
+DEFINE FIELD OVERWRITE since   ON help_doc TYPE string   DEFAULT '';  -- версия платформы, с которой доступно
 DEFINE FIELD OVERWRITE body    ON help_doc TYPE string   DEFAULT '';
-DEFINE FIELD OVERWRITE kw      ON help_doc TYPE string   DEFAULT '';
-DEFINE INDEX OVERWRITE help_doc_src   ON help_doc FIELDS src;
-DEFINE INDEX OVERWRITE help_doc_path  ON help_doc FIELDS path;
-DEFINE INDEX OVERWRITE help_doc_name  ON help_doc FIELDS name;
+DEFINE FIELD OVERWRITE kw      ON help_doc TYPE string   DEFAULT '';  -- body + подслова идентификаторов
+DEFINE INDEX OVERWRITE help_doc_src    ON help_doc FIELDS src;
+DEFINE INDEX OVERWRITE help_doc_path   ON help_doc FIELDS path;
+DEFINE INDEX OVERWRITE help_doc_parent ON help_doc FIELDS parent;
+DEFINE INDEX OVERWRITE help_doc_name   ON help_doc FIELDS name;
 
--- Полнотекстовый поиск. Три отличия от привычного синтаксиса, все — особенность
+-- Полнотекстовый поиск. Отличия от привычного синтаксиса, все — особенность
 -- SurrealDB 3.x, проверено на сервере 3.3.0:
 --   * FULLTEXT ANALYZER, а не SEARCH ANALYZER;
 --   * один индекс — одно поле, перечисление полей даёт ошибку разбора;
 --   * ngram требует пары параметров: ngram(3) — ошибка разбора.
-DEFINE ANALYZER OVERWRITE graph1c_ru TOKENIZERS class FILTERS lowercase, ngram(3, 3);
+--
+-- ngram(3, 3) УБРАН: с ним полнотекстовый поиск не находит ничего. Проверено
+-- перебором на двух записях — class+lowercase и blank+lowercase находят, а
+-- class+lowercase,ngram(3,3) и blank+lowercase,ngram(3,3) возвращают пусто при
+-- status OK. Индексы были объявлены, но не работали, и это было молча.
+-- Горбатые комбинации токенизатор не делит — за них отвечает колонка kw.
+DEFINE ANALYZER OVERWRITE graph1c_ru TOKENIZERS blank FILTERS lowercase;
 DEFINE INDEX OVERWRITE help_doc_name_fts  ON help_doc FIELDS name  FULLTEXT ANALYZER graph1c_ru BM25 HIGHLIGHTS;
 DEFINE INDEX OVERWRITE help_doc_title_fts ON help_doc FIELDS title FULLTEXT ANALYZER graph1c_ru BM25 HIGHLIGHTS;
 DEFINE INDEX OVERWRITE help_doc_kw_fts    ON help_doc FIELDS kw    FULLTEXT ANALYZER graph1c_ru BM25 HIGHLIGHTS;
 DEFINE INDEX OVERWRITE help_doc_body_fts  ON help_doc FIELDS body  FULLTEXT ANALYZER graph1c_ru BM25 HIGHLIGHTS;
 
 -- Псевдонимы: resolve() находит по полному имени, синониму и хвосту после точки.
+-- Сюда же ведут имена методов платформы: member — имя метода, doc — документ,
+-- который его описывает. Один документ описывают несколько псевдонимов (с пустым
+-- base и с base «Глобальный контекст»), а одно имя — несколько документов:
+-- «ПриОткрытии» есть и у Формы, и у ФормыКлиентскогоПриложения.
 DEFINE TABLE OVERWRITE cfg_alias SCHEMAFULL;
 DEFINE FIELD OVERWRITE space  ON cfg_alias TYPE string;   -- platform | config
 DEFINE FIELD OVERWRITE name   ON cfg_alias TYPE string;
-DEFINE FIELD OVERWRITE base   ON cfg_alias TYPE string DEFAULT '';
-DEFINE FIELD OVERWRITE member ON cfg_alias TYPE string DEFAULT '';
+DEFINE FIELD OVERWRITE base   ON cfg_alias TYPE string DEFAULT '';  -- хозяин: Форма, Глобальный контекст
+DEFINE FIELD OVERWRITE member ON cfg_alias TYPE string DEFAULT '';  -- имя метода внутри хозяина
 DEFINE FIELD OVERWRITE title  ON cfg_alias TYPE string DEFAULT '';
 DEFINE FIELD OVERWRITE path   ON cfg_alias TYPE string DEFAULT '';
+DEFINE FIELD OVERWRITE src    ON cfg_alias TYPE string DEFAULT '';  -- корпус: shcntx_ru, shquery_ru
+DEFINE FIELD OVERWRITE since  ON cfg_alias TYPE string DEFAULT '';
+DEFINE FIELD OVERWRITE doc    ON cfg_alias TYPE option<record<help_doc>> DEFAULT NONE;
 DEFINE INDEX OVERWRITE cfg_alias_name   ON cfg_alias FIELDS name;
 DEFINE INDEX OVERWRITE cfg_alias_base   ON cfg_alias FIELDS base;
 DEFINE INDEX OVERWRITE cfg_alias_member ON cfg_alias FIELDS member;
 DEFINE INDEX OVERWRITE cfg_alias_space  ON cfg_alias FIELDS space;
+DEFINE INDEX OVERWRITE cfg_alias_doc    ON cfg_alias FIELDS doc;
 
 -- ─────────────────────────────────── Служебное ───────────────────────────────
 
