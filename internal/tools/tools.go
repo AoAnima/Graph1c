@@ -153,6 +153,25 @@ func (г *Граф) Инструменты() []*mcp.Tool {
 			},
 			Handler: г.cfgMethodSource,
 		},
+		{
+			Name:  "cfg_method_usage",
+			Title: "Где объявлен метод и где вызывается",
+			Description: "Первый вопрос при разборе вызова: где процедура или функция " +
+				"объявлена (объект, модуль, строка) и все места, где она вызывается, " +
+				"с объектом, модулем и номером строки. Имя можно дать с квалификатором, " +
+				"как пишут в коде: МаркетплейсыАПИ.СформироватьЗадания… — префикс " +
+				"отбрасывается, метод ищется по имени. Отвечает на вопрос «что " +
+				"сломается, если я это поменяю».",
+			InputSchema: &mcp.Schema{
+				Type: "object",
+				Properties: map[string]*mcp.Prop{
+					"name":  {Type: "string", Description: "Имя метода, можно с квалификатором модуля"},
+					"limit": {Type: "integer", Description: "Сколько мест вызова показать", Default: 100, Minimum: f(1), Maximum: f(2000)},
+				},
+				Required: []string{"name"},
+			},
+			Handler: г.cfgMethodUsage,
+		},
 	}
 }
 
@@ -335,6 +354,51 @@ func (г *Граф) cfgMethodNeighbors(ctx context.Context, args map[string]any)
 		шаг{"метод вызывается (входящие рёбра)", fmt.Sprintf(
 			"SELECT in.name AS peer, count() AS edges FROM cfg_call "+
 				"WHERE out = %s GROUP BY peer ORDER BY edges DESC LIMIT %d", куда, limit)},
+	), nil
+}
+
+// cfgMethodUsage отвечает на вопрос «где это объявлено и где вызывается».
+//
+// Два разных вопроса, и в базе они лежат в разных таблицах: объявления — в
+// cfg_declaration, вызовы — в cfg_call. Соединять их в одну выборку нельзя:
+// разные таблицы, а соединения SurrealQL в 3.3.0 не различают поля, и колонка
+// приходит пустой.
+//
+// Места вызова сворачиваются по тройке «объект, модуль, строка», а не по имени
+// метода: иначе агрегат теряет номера строк, а по ним находят вызов глазами.
+func (г *Граф) cfgMethodUsage(ctx context.Context, args map[string]any) (*mcp.ToolResult, error) {
+	сырое, err := mcp.Args(args).String("name", "")
+	if err != nil || сырое == "" {
+		return mcp.ErrorResult("name обязателен: имя метода, можно с квалификатором"), nil
+	}
+	limit, _ := mcp.Args(args).Int("limit", 100, 1, 2000)
+
+	// Квалификатор отбрасывается: МаркетплейсыАПИ.СформироватьЗадания… и
+	// СформироватьЗадания… — один и тот же метод в базе, он лежит под коротким
+	// именем. Отбор по квалификатору при этом уже сделан загрузкой и даёт связь
+	// на уровне объектов.
+	имя := сырое
+	if i := strings.LastIndex(имя, "."); i > 0 {
+		имя = имя[i+1:]
+	}
+	куда := запись("cfg_method", имя)
+
+	return г.выполнить(
+		шаг{"объявлено — объект, модуль, строка", fmt.Sprintf(
+			"SELECT module.owner.key AS object, module.path AS path, line, kind "+
+				"FROM cfg_declaration WHERE method = %s ORDER BY path, line", куда)},
+		шаг{"вызывается — объект, модуль, строка, сколько раз", fmt.Sprintf(
+			"SELECT module.owner.key AS object, module.path AS path, line, count() AS n "+
+				"FROM cfg_call WHERE out = %s AND module.owner != NONE "+
+				"GROUP BY object, path, line ORDER BY n DESC, path, line LIMIT %d",
+			куда, limit)},
+		шаг{"итого по объектам — кто вызывает", fmt.Sprintf(
+			"SELECT module.owner.key AS object, count() AS places "+
+				"FROM cfg_call WHERE out = %s AND module.owner != NONE "+
+				"GROUP BY object ORDER BY places DESC LIMIT %d", куда, limit)},
+		шаг{"это метод платформы или код конфигурации", fmt.Sprintf(
+			"SELECT name, builtin, calls, declared FROM cfg_method WHERE name = %s",
+			кавычка(имя))},
 	), nil
 }
 
