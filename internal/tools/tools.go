@@ -172,6 +172,42 @@ func (г *Граф) Инструменты() []*mcp.Tool {
 			},
 			Handler: г.cfgMethodUsage,
 		},
+		{
+			Name:  "cfg_object_graph",
+			Title: "Полный граф зависимостей объекта",
+			Description: "Обходит граф от объекта на заданную глубину и возвращает узлы " +
+				"и рёбра. В отличие от cfg_object_card, который даёт один уровень, здесь " +
+				"можно пройти на 2–3 шага и увидеть всю цепочку: кто ссылается на объект, " +
+				"на кого ссылается он, кого вызывает и кто вызывает его. Нужен, чтобы понять " +
+				"последствия правки объекта, а не только его ближайшие связи.",
+			InputSchema: &mcp.Schema{
+				Type: "object",
+				Properties: map[string]*mcp.Prop{
+					"key":       {Type: "string", Description: "Ключ объекта: Документ.ЗаказПокупателя"},
+					"depth":     {Type: "integer", Description: "На сколько шагов отойти от объекта", Default: 2, Minimum: f(1), Maximum: f(3)},
+					"direction": {Type: "string", Description: "both — обе стороны, in — кто ссылается, out — на кого ссылается", Default: "both"},
+					"kind":      {Type: "string", Description: "ref — только связи по реквизитам, use — только вызовы, пусто — все", Default: ""},
+				},
+				Required: []string{"key"},
+			},
+			Handler: г.cfgObjectGraph,
+		},
+		{
+			Name:  "cfg_help",
+			Title: "Описание метода из справки платформы",
+			Description: "Возвращает описание метода или события из справки платформы 1С. " +
+				"Имя можно дать с квалификатором, как пишут в коде. Если описаний " +
+				"несколько (например, ПриОткрытии есть и у Формы, и у " +
+				"ФормыКлиентскогоПриложения) — вернёт все с указанием хозяина.",
+			InputSchema: &mcp.Schema{
+				Type: "object",
+				Properties: map[string]*mcp.Prop{
+					"name": {Type: "string", Description: "Имя метода или события"},
+				},
+				Required: []string{"name"},
+			},
+			Handler: г.cfgHelp,
+		},
 	}
 }
 
@@ -414,6 +450,154 @@ func (г *Граф) cfgObjectModules(ctx context.Context, args map[string]any) (
 	return г.выполнить(шаг{"модули", fmt.Sprintf(
 		"SELECT path, kind, name, hash FROM cfg_module WHERE owner = %s "+
 			"ORDER BY kind, path", куда)}), nil
+}
+
+// ребро — одна связь в графе зависимостей.
+type ребро struct {
+	От    string `json:"from"`
+	Куда  string `json:"to"`
+	Через string `json:"via"`
+	Вид   string `json:"kind"` // ref | use
+}
+
+// cfgObjectGraph обходит граф от объекта на заданную глубину.
+//
+// Обход в ширину, уровень за уровнем, а не рекурсивным запросом: в SurrealQL
+// 3.3.0 рекурсия @.{N} берёт один путь, а здесь нужны сразу два вида рёбер —
+// cfg_ref и cfg_use. Уровень целиком через IN [список]: по одному запросу на
+// узел при 2905 объектах — это тысячи запросов на один обход.
+//
+// Направления считаются от объекта: out — на кого он ссылается и кого вызывает,
+// in — кто ссылается на него и кто его вызывает.
+func (г *Граф) cfgObjectGraph(ctx context.Context, args map[string]any) (*mcp.ToolResult, error) {
+	key, err := mcp.Args(args).String("key", "")
+	if err != nil || key == "" {
+		return mcp.ErrorResult("key обязателен: например Документ.ЗаказПокупателя"), nil
+	}
+	глубина, _ := mcp.Args(args).Int("depth", 2, 1, 3)
+	направление, _ := mcp.Args(args).String("direction", "both")
+	вид, _ := mcp.Args(args).String("kind", "")
+
+	посещено := map[string]bool{key: true}
+	узлы := []string{key}
+	var рёбра []ребро
+	фронт := []string{key}
+
+	for шаг := 0; шаг < глубина && len(фронт) > 0; шаг++ {
+		список := make([]string, 0, len(фронт))
+		for _, к := range фронт {
+			список = append(список, запись("cfg_object", к))
+		}
+		куда := "[" + strings.Join(список, ", ") + "]"
+
+		// Четыре запроса на уровень: два вида рёбер в две стороны. Соединять их
+		// в один нельзя — поля разных таблиц в SurrealQL не различаются.
+		var найдено []ребро
+		if вид != "use" && (направление == "both" || направление == "out") {
+			var строки []struct {
+				От   string `json:"from"`
+				Куда string `json:"to"`
+				Через string `json:"via"`
+			}
+			if err := г.к.Значение(fmt.Sprintf(
+				"SELECT in.key AS from, out.key AS to, via FROM cfg_ref WHERE in IN %s", куда), &строки); err != nil {
+				return nil, err
+			}
+			for _, с := range строки {
+				найдено = append(найдено, ребро{От: с.От, Куда: с.Куда, Через: с.Через, Вид: "ref"})
+			}
+		}
+		if вид != "use" && (направление == "both" || направление == "in") {
+			var строки []struct {
+				От   string `json:"from"`
+				Куда string `json:"to"`
+				Через string `json:"via"`
+			}
+			if err := г.к.Значение(fmt.Sprintf(
+				"SELECT in.key AS from, out.key AS to, via FROM cfg_ref WHERE out IN %s", куда), &строки); err != nil {
+				return nil, err
+			}
+			for _, с := range строки {
+				найдено = append(найдено, ребро{От: с.От, Куда: с.Куда, Через: с.Через, Вид: "ref"})
+			}
+		}
+		if вид != "ref" && (направление == "both" || направление == "out") {
+			var строки []struct {
+				От   string `json:"from"`
+				Куда string `json:"to"`
+				Через string `json:"via"`
+			}
+			if err := г.к.Значение(fmt.Sprintf(
+				"SELECT in.key AS from, out.key AS to, via FROM cfg_use WHERE in IN %s", куда), &строки); err != nil {
+				return nil, err
+			}
+			for _, с := range строки {
+				найдено = append(найдено, ребро{От: с.От, Куда: с.Куда, Через: с.Через, Вид: "use"})
+			}
+		}
+		if вид != "ref" && (направление == "both" || направление == "in") {
+			var строки []struct {
+				От   string `json:"from"`
+				Куда string `json:"to"`
+				Через string `json:"via"`
+			}
+			if err := г.к.Значение(fmt.Sprintf(
+				"SELECT in.key AS from, out.key AS to, via FROM cfg_use WHERE out IN %s", куда), &строки); err != nil {
+				return nil, err
+			}
+			for _, с := range строки {
+				найдено = append(найдено, ребро{От: с.От, Куда: с.Куда, Через: с.Через, Вид: "use"})
+			}
+		}
+
+		рёбра = append(рёбра, найдено...)
+
+		// Собираем новые узлы для следующего уровня.
+		следующий := make([]string, 0, len(найдено))
+		for _, р := range найдено {
+			for _, конец := range []string{р.От, р.Куда} {
+				if конец != "" && !посещено[конец] {
+					посещено[конец] = true
+					узлы = append(узлы, конец)
+					следующий = append(следующий, конец)
+				}
+			}
+		}
+		фронт = следующий
+	}
+
+	// Ответ собирается здесь, а не через выполнить: рёбра уже в памяти, а
+	// выполнить отправляет все шаги одним пакетом SurrealQL и не умеет
+	// подставлять готовые данные.
+	узлыJSON, err := json.MarshalIndent(узлы, "", "  ")
+	if err != nil {
+		return nil, err
+	}
+	рёбраJSON, err := json.MarshalIndent(рёбра, "", "  ")
+	if err != nil {
+		return nil, err
+	}
+	итог := fmt.Sprintf("### узлы (%d)\n%s\n\n### рёбра (%d)\n%s",
+		len(узлы), узлыJSON, len(рёбра), рёбраJSON)
+	return mcp.TextResult(итог), nil
+}
+
+// cfgHelp отдаёт описание метода или события из справки платформы.
+func (г *Граф) cfgHelp(ctx context.Context, args map[string]any) (*mcp.ToolResult, error) {
+	сырое, err := mcp.Args(args).String("name", "")
+	if err != nil || сырое == "" {
+		return mcp.ErrorResult("name обязателен: имя метода или события"), nil
+	}
+	имя := сырое
+	if i := strings.LastIndex(имя, "."); i > 0 {
+		имя = имя[i+1:]
+	}
+	return г.выполнить(
+		шаг{"описания", fmt.Sprintf(
+			"SELECT base, member, doc.since, doc.body FROM cfg_alias "+
+				"WHERE member = %s AND space = 'platform' AND doc != NONE "+
+				"ORDER BY base", кавычка(имя))},
+	), nil
 }
 
 // cfgMethodSource достаёт текст модуля вокруг объявления метода.
