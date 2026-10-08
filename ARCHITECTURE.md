@@ -50,7 +50,7 @@ Graph1c/
     main.go             разбор команд
     ingest.go           сборка индекса
     serve.go            HTTP-сервер
-    probe.go            диагностика индекс��
+    probe.go диагностика индексов
   internal/
     bsl/                разбор модулей 1С
     cfgdump/            чтение XML-выгрузки объектов метаданных
