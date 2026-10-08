@@ -284,14 +284,29 @@ func Сверить(к *store.Клиент, журнал func(string, ...any)) e
 		{"сумма calls узлов против рёбер cfg_call",
 			"SELECT math::sum(calls) FROM cfg_method GROUP ALL",
 			"SELECT count() FROM cfg_call GROUP ALL"},
-		// Счётчики связей на объектах обязаны сойтись с числом рёбер:
-		// именно они молча оставались нулевыми, пока пересчёт их не трогал.
-		{"сумма out_count против рёбер cfg_ref",
+		// Счётчики связей на объектах обязаны сойтись с числом рёбер обоих
+		// видов: именно они молча оставались нулевыми, пока пересчёт их не трогал.
+		// in_count и out_count считают и связи по типам реквизитов, и связи по
+		// вызовам — для панели это просто рёбра между объектами, и смешивать их
+		// в одной цифре можно, а держать в двух разных полях нельзя: тогда в
+		// графе у объекта 23 связи, а в его карточке написано «входящих 0».
+		{"сумма out_count против всех рёбер",
 			"SELECT math::sum(out_count) FROM cfg_object GROUP ALL",
-			"SELECT count() FROM cfg_ref GROUP ALL"},
-		{"сумма in_count против рёбер cfg_ref",
+			"SELECT type::int(v) AS n FROM cfg_meta WHERE k = 'связей_всего'"},
+		{"сумма in_count против всех рёбер",
 			"SELECT math::sum(in_count) FROM cfg_object GROUP ALL",
-			"SELECT count() FROM cfg_ref GROUP ALL"},
+			"SELECT type::int(v) AS n FROM cfg_meta WHERE k = 'связей_всего'"},
+		// Места вызова, сведённые в связи по коду, обязаны совпасть с тем
+		// числом, которое загрузка насчитала при построении рёбер и положила
+		// в cfg_meta. Считаются дважды и по-разному: один раз при загрузке,
+		// второй — суммой по готовым рёбрам. Если сумма меньше, часть рёбер
+		// потерялась при склейке по паре объектов.
+		{"сумма places против счётчика загрузки",
+			"SELECT math::sum(places) FROM cfg_use GROUP ALL",
+			"SELECT type::int(v) AS n FROM cfg_meta WHERE k = 'мест_по_коду'"},
+		{"рёбер cfg_use против счётчика загрузки",
+			"SELECT count() FROM cfg_use GROUP ALL",
+			"SELECT type::int(v) AS n FROM cfg_meta WHERE k = 'связей_по_коду'"},
 	}
 	for _, с := range сверки {
 		факт, err := число(к, с.факт)
@@ -326,6 +341,15 @@ func Сверить(к *store.Клиент, журнал func(string, ...any)) e
 			"SELECT count() FROM cfg_ref WHERE out.key = '' OR out.key IS NONE GROUP ALL"},
 		{"cfg_ref с несуществующим началом",
 			"SELECT count() FROM cfg_ref WHERE in.key = '' OR in.key IS NONE GROUP ALL"},
+		// Связи по коду строятся по именам методов, где имя указывает ровно на
+		// один модуль. Если после перезагрузки их число упало — правило
+		// распалось, и молчаливую половину графа никто не заметит.
+		{"cfg_use с несуществующим концом",
+			"SELECT count() FROM cfg_use WHERE out.key = '' OR out.key IS NONE GROUP ALL"},
+		{"cfg_use с несуществующим началом",
+			"SELECT count() FROM cfg_use WHERE in.key = '' OR in.key IS NONE GROUP ALL"},
+		{"cfg_use с нулём мест вызова",
+			"SELECT count() FROM cfg_use WHERE places = 0 GROUP ALL"},
 	}
 	for _, п := range целостность {
 		n, err := число(к, п.запрос)

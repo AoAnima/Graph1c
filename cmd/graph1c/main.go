@@ -183,7 +183,8 @@ func накатитьСхему(к *store.Клиент, журнал func(string
 // таблицы — полный перечень собственных таблиц Graph1c.
 var таблицы = []string{
 	"cfg_call", "cfg_call_freq", "cfg_declaration", "cfg_method",
-	"cfg_module", "cfg_ref", "cfg_object", "help_doc", "cfg_alias", "cfg_meta",
+	"cfg_module", "cfg_ref", "cfg_use", "cfg_member", "cfg_object",
+	"help_doc", "cfg_alias", "cfg_meta",
 }
 
 // снестиТаблицы удаляет таблицы вместе с определениями. Это нужно перед

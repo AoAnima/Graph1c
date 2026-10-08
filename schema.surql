@@ -59,6 +59,21 @@ DEFINE FIELD OVERWRITE name ON cfg_ref TYPE string;   -- имя реквизит
 DEFINE INDEX OVERWRITE cfg_ref_in  ON cfg_ref FIELDS in;
 DEFINE INDEX OVERWRITE cfg_ref_out ON cfg_ref FIELDS out;
 
+-- Использование: объект вызывает метод другого объекта.
+--
+-- Отдельная таблица, а не ещё одна разновидность cfg_ref, потому что ребро
+-- здесь значит другое. cfg_ref отвечает на вопрос «какой реквизит связывает
+-- эти объекты» и строится по типам реквизитов. cfg_use отвечает на «кто вызывает
+-- код этого объекта» и строится по разбору модулей.
+--
+-- Зачем: без неё 470 общих модулей выглядят одинокими, хотя вызываются
+-- отовсюду. Рёбер cfg_ref у них нет и быть не может — у модуля нет реквизитов.
+DEFINE TABLE OVERWRITE cfg_use TYPE RELATION IN cfg_object OUT cfg_object SCHEMAFULL;
+DEFINE FIELD OVERWRITE via    ON cfg_use TYPE string;   -- имя вызываемого метода
+DEFINE FIELD OVERWRITE places ON cfg_use TYPE int;      -- сколько раз вызывается
+DEFINE INDEX OVERWRITE cfg_use_in  ON cfg_use FIELDS in;
+DEFINE INDEX OVERWRITE cfg_use_out ON cfg_use FIELDS out;
+
 -- Состав объекта: реквизиты, измерения, ресурсы, табличные части, значения
 -- перечислений. Без этой таблицы карточку объекта нельзя показать из базы —
 -- приходится разбирать XML-выгрузку прямо в веб-сервере, а это сотни
