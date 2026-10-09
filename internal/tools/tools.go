@@ -212,6 +212,25 @@ func (г *Граф) Инструменты() []*mcp.Tool {
 			Handler: г.cfgHelp,
 		},
 		{
+			Name:  "cfg_object_members",
+			Title: "Состав объекта и поиск по имени реквизита",
+			Description: "Два вопроса в одном инструменте. С key — состав объекта: " +
+				"реквизиты, измерения, ресурсы, табличные части, формы, значения " +
+				"перечислений с типами и синонимами. С member — обратный поиск: " +
+				"у каких объектов есть реквизит или измерение с таким именем. " +
+				"Нужен для вопросов о метаданных, которых не решают связи: что у " +
+				"объекта внутри и кто ещё такой же реквизит заводил.",
+			InputSchema: &mcp.Schema{
+				Type: "object",
+				Properties: map[string]*mcp.Prop{
+					"key":    {Type: "string", Description: "Ключ вида: Документ.ЗаказПокупателя"},
+					"member": {Type: "string", Description: "Имя реквизита, измерения или ресурса — ищется по всей конфигурации"},
+					"limit":  {Type: "integer", Description: "Сколько найденных объектов при поиске по member", Default: 50, Minimum: f(1), Maximum: f(500)},
+				},
+			},
+			Handler: г.cfgObjectMembers,
+		},
+		{
 			Name:  "help_search",
 			Title: "Поиск по справке платформы",
 			Description: "Полнотекстовый поиск по корпусу справки 1С с ранжированием. " +
@@ -606,6 +625,53 @@ func (г *Граф) cfgObjectGraph(ctx context.Context, args map[string]any) (*m
 	итог := fmt.Sprintf("### узлы (%d)\n%s\n\n### рёбра (%d)\n%s",
 		len(узлы), узлыJSON, len(рёбра), рёбраJSON)
 	return mcp.TextResult(итог), nil
+}
+
+// cfgObjectMembers отвечает на два вопроса о метаданных: что внутри объекта и
+// у кого ещё есть такой же реквизит.
+//
+// Состав лежит в cfg_member и был в базе с самого начала, но инструмента, который
+// его отдаёт, не было: одиннадцать прежних закрывают связи, объявления и вызовы,
+// а вопрос «какие у Заказа реквизиты» оставался без ответа — и агент выдумывал
+// его по памяти или лез в XML-выгрузку.
+func (г *Граф) cfgObjectMembers(ctx context.Context, args map[string]any) (*mcp.ToolResult, error) {
+	ключ, _ := mcp.Args(args).String("key", "")
+	член, _ := mcp.Args(args).String("member", "")
+	лимит, _ := mcp.Args(args).Int("limit", 50, 1, 500)
+
+	switch {
+	case ключ != "" && член != "":
+		return mcp.ErrorResult(
+			"key и member вместе не задаются: либо состав объекта, либо поиск по имени"), nil
+
+	case ключ != "":
+		запись := запись("cfg_object", ключ)
+		return г.выполнить(
+			шаг{"объект", "SELECT name, syn, type, modules, defined, calls " +
+				"FROM cfg_object WHERE id = " + запись},
+			шаг{"состав — реквизиты, измерения, ресурсы, табличные части, формы, " +
+				"значения перечислений", fmt.Sprintf(
+				"SELECT kind, name, syn, type, comment FROM cfg_member "+
+					"WHERE object = %s ORDER BY kind, name", запись)},
+			шаг{"кто ссылается на объект", fmt.Sprintf(
+				"SELECT owner.key AS owner, member, via FROM cfg_ref WHERE out = %s LIMIT %d",
+				запись, лимит)},
+		), nil
+
+	case член != "":
+		// Поиск по имени идёт по индексу cfg_member_name, поэтому дешёвый.
+		// Совпадение точное, а не по подстроке: иначе «Сумма» находит
+		// «СуммаНДС» и молча путает разные реквизиты.
+		return г.выполнить(
+			шаг{"у каких объектов есть такой член", fmt.Sprintf(
+				"SELECT object.key AS object, kind, name, type FROM cfg_member "+
+					"WHERE name = %s ORDER BY object LIMIT %d", кавычка(член), лимит)},
+			шаг{"сколько всего объектов с таким именем", fmt.Sprintf(
+				"SELECT count() AS n FROM cfg_member WHERE name = %s", кавычка(член))},
+		), nil
+	}
+	return mcp.ErrorResult(
+		"нужен key (состав объекта) или member (поиск по имени реквизита)"), nil
 }
 
 // helpSearch ищет по корпусу справки полнотекстом, с ранжированием.
