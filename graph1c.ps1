@@ -112,9 +112,11 @@ graph1c — цели
     'mcp-build' { СобратьMcp }
 
     # Веб-панель: блокирующий вызов, она живёт, пока открыта вкладка.
+    # -cfg отдаёт каталог выгрузки: без него ручка /api/source не может показать
+    # тело метода — в базе текста модулей нет.
     'web' {
         СобратьWeb
-        & $web -addr $Addr -user $User -pass $Pass -ns $Namespace -db $Database -listen $Listen
+        & $web -addr $Addr -user $User -pass $Pass -ns $Namespace -db $Database -listen $Listen -cfg $Cfg
     }
 
     'web-build' { СобратьWeb }
