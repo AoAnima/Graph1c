@@ -2160,7 +2160,11 @@ function открытьОбзор(){
     описания: {},
     обрезано: {влево:0, вправо:0},
   };
-  const виды = сводка.kinds.slice().sort((а, б) => б.total - а.total);
+  // По алфавиту, а не по убыванию количества: список из 35 названий читают
+  // глазами и ищут в нём конкретный вид, а не выбирают самый многочисленный.
+  // Порядок при равных именах — по количеству, чтобы список не «прыгал».
+  const виды = сводка.kinds.slice().sort((а, б)=>
+    а.type.localeCompare(б.type, "ru") || б.total - а.total);
   for(const к of виды){
     const ключ = "вид:" + к.type;
     уровень.исходящие.push(ключ);
@@ -2189,11 +2193,16 @@ async function открытьВид(тип){
   };
   try{
     const д = await api("/api/search?type=" + encodeURIComponent(тип) + "&limit=200");
-    for(const n of д.nodes){
+    // Сортируем здесь, а не полагаемся на сервер: localeCompare на странице
+    // сортирует по русской локали браузера, а сервер — по своей функции.
+    // Две разные сортировки в одном списке сбивают с толку.
+    const ноды = д.nodes.slice().sort((а, б)=>
+      а.name.localeCompare(б.name, "ru") || а.key.localeCompare(б.key, "ru"));
+    for(const n of ноды){
       уровень.исходящие.push(n.key);
       уровень.описания[n.key] = n;
     }
-    if(!д.nodes.length){
+    if(!ноды.length){
       document.getElementById("сводка").textContent = "объектов вида " + тип + " нет";
       return;
     }
@@ -2209,7 +2218,11 @@ async function старт(){
     S.сводка=await api("/api/summary");
     document.getElementById("сводка").textContent=`объектов ${S.сводка.objects} · рёбер ${S.сводка.edges} · без связей ${S.сводка.withoutLinks}`;
     const sel=document.getElementById("вид");
-    S.сводка.kinds.forEach(k=>{
+    // По алфавиту: список читают и ищут в нём взглядом, а не выбирают из
+    // конца. Порядок при равных именах — по количеству объектов.
+    S.сводка.kinds.slice()
+      .sort((а, б)=>а.type.localeCompare(б.type, "ru") || б.total - а.total)
+      .forEach(k=>{
       const o=document.createElement("option"); o.value=k.type; o.textContent=`${k.type} (${k.linked}/${k.total})`; sel.appendChild(o);
     });
     document.getElementById("легенда").innerHTML=S.сводка.kinds.slice(0,14).map(k=>`<span><i class="точка" style="background:${цветВида(k.type)}"></i>${esc(k.type)}</span>`).join("");
