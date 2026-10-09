@@ -171,8 +171,56 @@
   .окно-кода-строка.объявление{background:rgba(77,163,255,.12)}
   .окно-кода-номер{color:var(--тусклый);min-width:44px;text-align:right;user-select:none;flex:none}
   .окно-кода-текст{white-space:pre-wrap;word-break:break-word}
+
+  /* Подсветка синтаксиса. Токенайзер свой, Monaco не подключаем: он тянет
+     загрузчик с воркерами и около пяти мегабайт, а здесь нужно понять одну
+     строку — что за идентификатор под курсором. */
+  .т-ключ{color:#c586c0}
+  .т-строка{color:#ce9178}
+  .т-коммент{color:#6a9955;font-style:italic}
+  .т-число{color:#b5cea8}
+  .т-дата{color:#dcdcaa}
+  .т-объявление{color:#4da6ff;font-weight:600}
+  .т-имя{cursor:pointer;border-radius:3px}
+  .т-имя:hover{background:rgba(77,163,255,.28);box-shadow:0 1px 0 var(--акцент)}
+  .т-имя-объявление{cursor:default;color:var(--акцент)}
+  .т-имя-объявление:hover{background:none;box-shadow:none}
+
   .окно-кода-справка{white-space:pre-wrap;word-break:break-word;margin:0 0 12px;
     font:12px/1.55 'Segoe UI',sans-serif;color:var(--текст)}
+
+  /* Всплывающее меню при клике на идентификатор в теле кода. */
+  .подсказка{position:fixed;z-index:60;background:#1b2230;border:1px solid var(--рамка);
+    border-radius:7px;padding:5px;box-shadow:0 10px 30px rgba(0,0,0,.55);min-width:238px}
+  .подсказка-шапка{padding:5px 8px 7px;border-bottom:1px solid var(--рамка);margin-bottom:5px}
+  .подсказка-имя{font:600 12px 'Cascadia Mono',Consolas,monospace;color:var(--текст);
+    display:block;word-break:break-all}
+  .подсказка-роль{font:11px 'Segoe UI',sans-serif;color:var(--тусклый);margin-top:2px;
+    display:block}
+  .подсказка-кнопка{display:block;width:100%;text-align:left;background:none;border:0;
+    color:var(--текст);padding:6px 8px;border-radius:5px;cursor:pointer;font:12px 'Segoe UI',sans-serif}
+  .подсказка-кнопка:hover:not(:disabled){background:rgba(77,163,255,.2)}
+  .подсказка-кнопка:disabled{color:var(--тусклый);cursor:default}
+  .подсказка-пусто{padding:7px 8px;font:11px 'Segoe UI',sans-serif;color:var(--тусклый)}
+
+  /* Список мест использования. */
+  .места{position:fixed;z-index:60;background:#1b2230;border:1px solid var(--рамка);
+    border-radius:7px;box-shadow:0 10px 30px rgba(0,0,0,.55);
+    width:min(940px,92vw);max-height:70vh;display:flex;flex-direction:column}
+  .места-шапка{display:flex;align-items:center;gap:10px;padding:9px 12px;
+    border-bottom:1px solid var(--рамка);font:600 13px 'Segoe UI',sans-serif}
+  .места-шапка strong{flex:1;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+  .места-путь{font:11px 'Cascadia Mono',Consolas,monospace;color:var(--акцент);
+    word-break:break-all;padding:8px 12px 4px}
+  .места-список{overflow:auto;padding:4px 6px 8px}
+  .место{display:block;width:100%;text-align:left;background:none;border:0;
+    border-radius:5px;padding:5px 7px;cursor:pointer;color:var(--текст)}
+  .место:hover{background:rgba(77,163,255,.2)}
+  .место-путь{font:11px 'Segoe UI',sans-serif;color:var(--тусклый);
+    display:flex;gap:8px;align-items:baseline}
+  .место-путь b{color:var(--акцент);font-weight:400;flex:none}
+  .место-текст{font:12px 'Cascadia Mono',Consolas,monospace;white-space:pre-wrap;
+    word-break:break-word;margin-top:2px}
 
   /* Переключатель «объявленные / вызываемые» в окне методов и флажок
      «скрыть платформенные». Живёт в шапке уровня, появляется только там. */
@@ -1550,6 +1598,290 @@ document.getElementById("фНод").addEventListener("change", ()=>{
 // два метода не накладывались друг на друга.
 let окноКода = null;
 
+// ---------- подсветка синтаксиса 1С ----------
+//
+// Лексер пишет свой, потому что задача не в том, чтобы быть Monaco: нужно
+// понять, какой идентификатор стоит под курсором, и разложить строку на токены
+// для подсветки. Оба ответа даёт один проход по строке.
+//
+// В 1С четыре вида литералов, и их нельзя путать:
+//   "строка"     — двойные кавычки;
+//   'дата'       — одинарные, всегда литерал даты, другой смысл не имеют;
+//   // комментарий — до конца строки;
+//   |            — продолжение строки, а не оператор, поэтому следующая строка
+//                  продолжается, и «|» уходит в фон текста.
+const тКлючи = new Set(["процедура","функция","конецпроцедуры","конецфункции","перем","знач",
+  "экспорт","асинх","возврат","если","иначеесли","иначе","тогда","конецесли","для","каждого",
+  "из","по","цикл","конеццикла","пока","попытка","исключение","конецпопытки","выполнить",
+  "перейти","область","конецобласти","регион","конецрегиона","при","иначепри","и","или","не",
+  "новый","истина","ложь","неопределено","null","добавитьобработчик","удалитьобработчик",
+  "клиент","сервер","перед","после"]);
+
+// токенизировать раскладывает строку на HTML.
+//
+// Идентификаторы оборачиваются в т-имя с data-имёнем: по клику на такой спан
+// меню знает, что именно нажали, без сверки координат и без обратного разбора
+// готового текста. Объявление процедуры или функции помечается отдельно —
+// его в теле кода встретить нельзя, оно всегда первое в своём блоке.
+function токенизировать(текст, вОбъявлении){
+  let html = "";
+  let i = 0;
+  let имяОбъявления = вОбъявлении; // ждём имени сразу за ключевым словом
+  const п = текст.length;
+  while(i < п){
+    const символ = текст[i];
+
+    if(символ === '"'){
+      let j = i + 1;
+      while(j < п){
+        if(текст[j] === '"'){
+          // Двойная кавычка внутри строки — удвоенная кавычка 1С.
+          if(j + 1 < п && текст[j+1] === '"'){ j += 2; continue; }
+          break;
+        }
+        j++;
+      }
+      html += `<span class="т-строка">${esc(текст.slice(i, Math.min(j + 1, п)))}</span>`;
+      i = j + 1;
+      continue;
+    }
+    if(символ === "'"){
+      let j = i + 1;
+      while(j < п && текст[j] !== "'") j++;
+      html += `<span class="т-дата">${esc(текст.slice(i, Math.min(j + 1, п)))}</span>`;
+      i = j + 1;
+      continue;
+    }
+    if(символ === "/" && текст[i+1] === "/"){
+      html += `<span class="т-коммент">${esc(текст.slice(i))}</span>`;
+      return html;
+    }
+    if(/[0-9]/.test(символ)){
+      let j = i;
+      while(j < п && /[0-9.]/.test(текст[j])) j++;
+      html += `<span class="т-число">${esc(текст.slice(i, j))}</span>`;
+      i = j;
+      continue;
+    }
+    if(/[A-Za-zА-Яа-яЁё_]/.test(символ)){
+      let j = i;
+      while(j < п && /[0-9A-Za-zА-Яа-яЁё_]/.test(текст[j])) j++;
+      const слово = текст.slice(i, j);
+      const нижний = слово.toLowerCase();
+      if(вОбъявлении && (нижний === "процедура" || нижний === "функция")){
+        html += `<span class="т-объявление">${esc(слово)}</span>`;
+      }else if(тКлючи.has(нижний)){
+        html += `<span class="т-ключ">${esc(слово)}</span>`;
+      }else{
+        // Имя метода в строке объявления помечается отдельно: клик по нему
+        // ничего не должен открывать — само объявление и так перед глазами.
+        const класс = имяОбъявления ? " т-имя-объявление" : "";
+        имяОбъявления = false;
+        html += `<span class="т-имя${класс}" data-имя="${esc(слово)}">${esc(слово)}</span>`;
+      }
+      i = j;
+      continue;
+    }
+    html += esc(символ);
+    i++;
+  }
+  return html;
+}
+
+// ---------- меню по клику на идентификатор в теле кода ----------
+//
+// Клик по методу в коде открывает три действия: справка (если метод
+// платформенный), объявление и все места вызова. Сведения об идентификаторе
+// берутся из одного запроса /api/calls — иначе на каждый клик сначала справка,
+// потом объявление, потом места, и три ответа приезжают вразнобой.
+const подсказкаМетода = new Map();
+
+function подсказкуЗакрыть(){
+  document.querySelectorAll(".подсказка").forEach(э => э.remove());
+}
+
+// показатьМенюМетода открывает меню у кликнутого идентификатора.
+//
+// Сведения кэшируются по имени: один и тот же метод в коде встречается
+// десятки раз, а спрашивать базу на каждый клик незачем.
+async function показатьМенюМетода(имя,anchor){
+  подсказкуЗакрыть();
+  if(!имя) return;
+
+  let д = подсказкаМетода.get(имя);
+  if(!д){
+    д = {читаем: fetch("/api/calls?name=" + encodeURIComponent(имя) + "&limit=500")
+        .then(р => р.ok ? р.json() : {reason: "запрос не удался: " + р.status})};
+    подсказкаМетода.set(имя, д);
+    try{ д.данные = await д.читаем; }catch(e){ д = {данные:{reason:String(e)}}; }
+  }
+  const данные = д.данные;
+  if(!данные) return;
+
+  // Объявлено в нескольких модулях — выбор неоднозначен, и молча взять первое
+  // значит показать не тот код. Поэтому кнопка объявления только при одном.
+  const одноОбъявление = данные.declaredIn && данные.declaredIn.length === 1
+                      ? данные.declaredIn[0] : null;
+  const мест = (данные.places || []).length;
+
+  const меню = document.createElement("div");
+  меню.className = "подсказка";
+  let роль = "";
+  if(данные.platform) роль = "метод платформы · " + (данные.total || 0) + " мест вызова";
+  else if(одноОбъявление) роль = "объявлено в " + одноОбъявление.object;
+  else if(данные.declaredIn && данные.declaredIn.length > 1)
+    роль = "объявлен в " + данные.declaredIn.length + " модулях";
+  else if(данные.total) роль = данных.total + " мест вызова, объявления нет";
+  else роль = "в конфигурации не встречается";
+
+  меню.innerHTML =
+      `<div class="подсказка-шапка"><span class="подсказка-имя">${esc(имя)}</span>`
+    + `<span class="подсказка-роль">${esc(роль)}</span></div>`;
+
+  const кнопка = (подпись, подсказка, действие, отключена) => {
+    const б = document.createElement("button");
+    б.className = "подсказка-кнопка";
+    б.textContent = подпись;
+    б.title = подсказка;
+    б.disabled = !!отключена;
+    if(!отключена) б.onclick = действие;
+    меню.appendChild(б);
+    return б;
+  };
+
+  // Справка есть только у платформенных: у своего метода описания в справке
+  // нет, и кнопка только вводила бы в заблуждение.
+  кнопка("Справка", данные.platform
+      ? "Описание метода из справки платформы"
+      : "Это метод конфигурации, в справке платформы его нет",
+    ()=>{ подсказкуЗакрыть(); показатьПомощь(имя); }, !данные.platform);
+
+  // Объявление нужно, когда оно одно. Нет объявления совсем — метода платформы;
+  // объявлений несколько — выбрать нечем, и показывать первое значило бы
+  // показать не тот код. В обоих случаях кнопка гасится и говорит почему.
+  let почемуОбъявление;
+  if(одноОбъявление) почемуОбъявление = "Путь и строка, где объявлен";
+  else if(данные.platform) почемуОбъявление = "У метода платформы тела нет — читать нечего";
+  else if(данные.declaredIn && данные.declaredIn.length > 1)
+    почемуОбъявление = "Объявлен в " + данные.declaredIn.length + " модулях — выбрать нечем";
+  else почемуОбъявление = "В конфигурации не объявлен: метод платформы, тела нет";
+  кнопка("Показать объявление", почемуОбъявление,
+    ()=>{ подсказкуЗакрыть(); показатьКод(имя); }, !одноОбъявление);
+
+  кнопка("Показать все вхождения",
+    мест ? склонение(мест, ["место", "места", "мест"]) + " вызова, файл и строка в каждом"
+         : "Ни одного вызова в конфигурации не найдено",
+    ()=>{ подсказкуЗакрыть(); показатьМеста(данные); }, !мест);
+
+  if(!данные.platform && !одноОбъявление && !мест){
+    const пусто = document.createElement("div");
+    пусто.className = "подсказка-пусто";
+    пусто.textContent = данные.reason || "Ничего не найдено: нет ни объявления, ни вызовов.";
+    меню.appendChild(пусто);
+  }
+
+  document.body.appendChild(меню);
+
+  // Влево от края окна — за пределы экрана. Считаем по фактической ширине
+  // меню, а не по оценке: с тремя кнопками и длинным именем она разная.
+  const прямоугольник = anchor.getBoundingClientRect();
+  const ширина = меню.offsetWidth, высота = меню.offsetHeight;
+  let левое = прямоугольник.left;
+  let верхнее = прямоугольник.bottom + 4;
+  if(левое + ширина > window.innerWidth - 8) левое = window.innerWidth - ширина - 8;
+  if(левое < 8) левое = 8;
+  if(верхнее + высота > window.innerHeight - 8)
+    верхнее = Math.max(8, прямоугольник.top - высота - 4);
+  меню.style.left = левое + "px";
+  меню.style.top = верхнее + "px";
+}
+
+// показатьМеста открывает список мест использования метода. Клик по строке
+// открывает код вокруг этого места — с подсветкой самой строки вызова.
+async function показатьМеста(данные){
+  подсказкуЗакрыть();
+  document.querySelectorAll(".места").forEach(э => э.remove());
+
+  const окно = document.createElement("div");
+  окно.className = "места";
+  const сколько = (данные.places||[]).length;
+  окно.innerHTML =
+      `<div class="места-шапка"><strong>${esc(данные.name)} — `
+    + склонение(сколько, ["место", "места", "мест"]) + ` вызова</strong>`
+    + `<button class="кнопка" id="местаЗакрыть">✕</button></div>`
+    + `<div class="места-список"></div>`;
+  document.body.appendChild(окно);
+  окно.style.left = "50%";
+  окно.style.top = "50%";
+  окно.style.transform = "translate(-50%, -50%)";
+  document.getElementById("местаЗакрыть").onclick = ()=> окно.remove();
+
+  const список = окно.querySelector(".места-список");
+  if(!(данные.places||[]).length){
+    список.innerHTML = `<div class="подсказка-пусто">вызовов в конфигурации нет</div>`;
+    return;
+  }
+
+  // Текст строки нужен для читаемости списка: путь и номер говорят «где», а
+  // видно ещё и «что» там написано. Файл читается один раз на модуль и
+  // кэшируется — список мест одного метода часто лежит в одном файле.
+  const файлы = new Map();
+  for(const место of данные.places){
+    if(!файлы.has(место.path)) файлы.set(место.path, null);
+  }
+  for(const путь of файлы.keys()){
+    try{
+      const р = await fetch("/api/file?path=" + encodeURIComponent(путь) + "&line=1&around=0");
+      const д = р.ok ? await р.json() : null;
+      const строки = д && д.lines ? д.lines : [];
+      файлы.set(путь, new Map(строки.map(l => [l.n, l.t])));
+    }catch(_){ файлы.set(путь, new Map()); }
+  }
+
+  for(const место of данные.places){
+    const к = файлы.get(место.path);
+    const текст = к && к.get(место.line);
+    const строка = document.createElement("button");
+    строка.className = "место";
+    строка.innerHTML =
+        `<span class="место-путь"><b>${место.line}</b>`
+      + `<span>${esc(место.object)} · ${esc(место.path.split("/").slice(-3).join("/"))}`
+      + (место.times > 1 ? ` · ${место.times} раз` : "") + `</span></span>`
+      + `<span class="место-текст">${текст ? esc(текст.trim()) : " "}</span>`;
+    строка.onclick = async ()=>{
+      окно.remove();
+      await показатьКодПоМесту(место);
+    };
+    список.appendChild(строка);
+  }
+}
+
+// показатьКодПоМесту открывает код вокруг известной строки вызова.
+async function показатьКодПоМесту(место){
+  const панель = окноСоздать();
+  панель.classList.add("виден");
+  document.getElementById("окноКодаИмя").textContent =
+    `${место.object}:${место.line} — место вызова`;
+  const тело = document.getElementById("окноКодаТело");
+  тело.innerHTML = `<div class="пусто">читаю…</div>`;
+  try{
+    const р = await fetch("/api/file?path=" + encodeURIComponent(место.path) +
+      "&line=" + место.line + "&around=60");
+    if(!р.ok){ const j = await р.json(); throw new Error(j.error || р.statusText); }
+    const д = await р.json();
+    if(д.error){ тело.innerHTML = `<div class="пусто">${esc(д.error)}</div>`; return; }
+    тело.innerHTML = `<div class="окно-кода-адрес">${esc(место.path)}`
+      + `<span>строка ${место.line}</span></div>` + д.lines.map(l=>{
+        const тут = l.n === место.line;
+        return `<div class="окно-кода-строка${тут ? " объявление" : ""}">`
+             + `<span class="окно-кода-номер">${l.n}</span>`
+             + `<span class="окно-кода-текст">${l.t ? токенизировать(l.t, false) : "&nbsp;"}</span></div>`;
+      }).join("");
+  }catch(e){
+    тело.innerHTML = `<div class="пусто">ошибка: ${esc(e.message)}</div>`;
+  }
+}
+
 // окноСоздать готовит окно или возвращает уже готовое.
 //
 // Раньше создание было внутри показатьКод, и на неё опиралась показатьПомощь:
@@ -1568,8 +1900,32 @@ function окноСоздать(){
     + `<div id="окноКодаТело" class="окно-кода-тело"></div>`;
   document.body.appendChild(панель);
   document.getElementById("окноКодаЗакрыть").onclick = ()=>{ панель.classList.remove("виден"); };
+
+  // Клик по идентификатору в теле кода открывает меню действий.
+  //
+  // Строка объявления исключена: там стоит имя самого метода, и предлагать
+  // «показать объявление» для него бессмысленно — оно и так на экране.
+  панель.addEventListener("click", e=>{
+    const токен = e.target.closest ? e.target.closest(".т-имя") : null;
+    if(!токен || токен.classList.contains("т-имя-объявление")){
+      if(!токен) подсказкуЗакрыть();
+      return;
+    }
+    e.preventDefault();
+    e.stopPropagation();
+    показатьМенюМетода(токен.dataset.имя, токен);
+  });
   return панель;
 }
+
+// Клик по пустому месту закрывает всплывающие окна. Слушатель на документе и
+// на фазе захвата: окно кода обрабатывает клик сам и останавливает его, а меню
+// должно закрываться и по клику в его же окне.
+document.addEventListener("click", e=>{
+  if(e.target.closest && (e.target.closest(".подсказка") || e.target.closest(".места"))) return;
+  подсказкуЗакрыть();
+  document.querySelectorAll(".места").forEach(э => э.remove());
+}, true);
 
 async function показатьКод(имя){
   const панель = окноСоздать();
@@ -1607,7 +1963,7 @@ async function показатьКод(имя){
       const объявление = l.n === f.line;
       return `<div class="окно-кода-строка${объявление ? " объявление" : ""}">`
            + `<span class="окно-кода-номер">${l.n}</span>`
-           + `<span class="окно-кода-текст">${esc(l.t) || "&nbsp;"}</span></div>`;
+           + `<span class="окно-кода-текст">${l.t ? токенизировать(l.t, объявление) : "&nbsp;"}</span></div>`;
     }).join("");
     return шапка + строки;
   }).join("");
