@@ -1,14 +1,30 @@
-"""Боевой вызов новых инструментов через MCP.
+"""Проверка бинаря graph1c-mcp без перезапуска работающего сервера.
 
-Поднимает отдельный экземпляр сервера и дёргает tools/call — так же, как
-это делает агент. Проверяет не список, а фактический ответ.
+Зачем. Перезапуск чата процесс MCP не поднимает: он живёт отдельно и держит
+в памяти тот бинарь, с которым стартовал. Поэтому после пересборки новые
+инструменты остаются невидимыми, пока процесс не поднят заново. Отличить
+«сервер старый» от «сервер сломан» без этой проверки нечем.
+
+Как. Поднимается отдельный экземпляр сервера — свой stdin/stdout, свой канал,
+работающие процессы не трогаются. Спрашивается tools/list, затем делаются
+боевые вызовы tools/call.
+
+Запуск: python check_mcp_tools.py
 """
 import json
 import subprocess
 import sys
+from pathlib import Path
 
-EXE = r"C:\Users\Пользователь\Desktop\В работе\Graph1c\bin\graph1c-mcp.exe"
-CFG = r"C:\Users\Пользователь\Desktop\В работе\1С_Конфигурация_УТ10Монарх09-10-2026-m16"
+# Консоль Windows по умолчанию cp1251 и не печатает кириллицу со стрелками.
+try:
+    sys.stdout.reconfigure(encoding="utf-8")
+except AttributeError:
+    pass
+
+КОРЕНЬ = Path(__file__).resolve().parent
+EXE = КОРЕНЬ / "bin" / "graph1c-mcp.exe"
+CFG = КОРЕНЬ.parent / "1С_Конфигурация_УТ10Монарх09-10-2026-m16"
 
 ВЫЗОВЫ = [
     ("query_guide", {"section": "8.2.", "limit": 1},
@@ -37,8 +53,13 @@ def ждать(p, wanted):
 
 
 def main():
+    if not EXE.exists():
+        print(f"нет бинаря: {EXE}")
+        return 1
+
     p = subprocess.Popen(
-        [EXE, "-addr", "127.0.0.1:8000", "-ns", "graph1c", "-db", "graph1c", "-cfg", CFG],
+        [str(EXE), "-addr", "127.0.0.1:8000", "-ns", "graph1c", "-db", "graph1c",
+         "-cfg", str(CFG)],
         stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
         text=True, encoding="utf-8", bufsize=1,
     )
@@ -50,30 +71,38 @@ def main():
         ждать(p, 1)
         отправить(p, {"jsonrpc": "2.0", "method": "notifications/initialized"})
 
+        отправить(p, {"jsonrpc": "2.0", "id": 2, "method": "tools/list", "params": {}})
+        msg = ждать(p, 2)
+        if msg is None:
+            print("сервер не ответил на tools/list")
+            return 1
+        имена = sorted(t["name"] for t in msg["result"]["tools"])
+        print(f"инструментов в бинаре: {len(имена)}")
+        for имя in имена:
+            print("   ", имя)
+
         for i, (имя, аргументы, ожидаем) in enumerate(ВЫЗОВЫ, start=10):
             отправить(p, {"jsonrpc": "2.0", "id": i, "method": "tools/call",
                           "params": {"name": имя, "arguments": аргументы}})
-            msg = ждать(p, i)
-            if msg is None:
-                print(f"  {имя} {аргументы}: НЕТ ОТВЕТА")
+            ответ = ждать(p, i)
+            if ответ is None:
+                print(f"  НЕТ ОТВЕТА {имя} {аргументы}")
                 код = 1
                 continue
-            if "error" in msg:
-                print(f"  {имя} {аргументы}: ОШИБКА {str(msg['error'])[:200]}")
+            if "error" in ответ:
+                print(f"  ОШИБКА {имя} {аргументы}: {str(ответ['error'])[:200]}")
                 код = 1
                 continue
-            res = msg["result"]
+            res = ответ["result"]
             текст = "".join(c.get("text", "") for c in res.get("content", []))
-            ошибка = res.get("isError", False)
-            метка = "ОШИБКА" if ошибка else "ок"
-            print(f"  {метка:7} {имя} {аргументы} → {len(текст)} символов")
-            if ошибка:
-                print(f"          {текст[:160]}")
+            if res.get("isError", False):
+                print(f"  ОТКАЗ {имя} {аргументы}: {текст[:160]}")
                 код = 1
                 continue
+            print(f"  ок  {имя} {аргументы} - {len(текст)} символов")
             for надо in ожидаем:
                 if надо not in текст:
-                    print(f"          НЕТ {надо!r}")
+                    print(f"      НЕТ {надо!r}")
                     код = 1
     finally:
         p.terminate()
@@ -84,4 +113,5 @@ def main():
     return код
 
 
-sys.exit(main())
+if __name__ == "__main__":
+    sys.exit(main())
