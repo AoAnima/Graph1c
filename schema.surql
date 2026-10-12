@@ -220,3 +220,64 @@ DEFINE TABLE OVERWRITE cfg_meta SCHEMAFULL;
 DEFINE FIELD OVERWRITE k ON cfg_meta TYPE string;
 DEFINE FIELD OVERWRITE v ON cfg_meta TYPE string;
 DEFINE INDEX OVERWRITE cfg_meta_k ON cfg_meta FIELDS k UNIQUE;
+
+-- ─────────────────────── Глава 8 «Работа с запросами» ────────────────────────
+--
+-- Методика из документации 8.3.16, которой нет в корпусе справки: там только
+-- грамматика (128 документов), а здесь — классы таблиц, виртуальные поля,
+-- работа с временными таблицами и пакетными запросами.
+--
+-- Источник — один HTML-файл в корне проекта, кодировка windows-1251.
+-- Загружается командой guide-load, apply её не сносит.
+DEFINE TABLE OVERWRITE cfg_query_doc SCHEMAFULL;
+DEFINE FIELD OVERWRITE id         ON cfg_query_doc TYPE string;   -- 8.4.9.1.2
+DEFINE FIELD OVERWRITE number     ON cfg_query_doc TYPE string;   -- 8.4.9.1.2.
+DEFINE FIELD OVERWRITE title      ON cfg_query_doc TYPE string;
+DEFINE FIELD OVERWRITE depth      ON cfg_query_doc TYPE int;      -- 1..5
+DEFINE FIELD OVERWRITE parent     ON cfg_query_doc TYPE option<record<cfg_query_doc>>;
+DEFINE FIELD OVERWRITE body       ON cfg_query_doc TYPE string;   -- текст раздела
+DEFINE FIELD OVERWRITE code       ON cfg_query_doc TYPE string DEFAULT '';  -- примеры через \n%%%\n
+DEFINE FIELD OVERWRITE code_count ON cfg_query_doc TYPE int DEFAULT 0;
+DEFINE FIELD OVERWRITE words      ON cfg_query_doc TYPE int DEFAULT 0;
+-- Связь с грамматикой: если раздел документирует то же, что и документ справки,
+-- ставится ссылка — агент видит оба описания сразу.
+DEFINE FIELD OVERWRITE ref        ON cfg_query_doc TYPE option<record<help_doc>>;
+-- По одному индексу на поле: в 3.3.0 FULLTEXT-индекс обслуживает ровно одну
+-- колонку, и FIELDS title, body, code падает с «Expected one column».
+DEFINE INDEX OVERWRITE cfg_query_doc_title_fts ON cfg_query_doc FIELDS title
+    FULLTEXT ANALYZER graph1c_ru BM25 HIGHLIGHTS;
+DEFINE INDEX OVERWRITE cfg_query_doc_body_fts  ON cfg_query_doc FIELDS body
+    FULLTEXT ANALYZER graph1c_ru BM25 HIGHLIGHTS;
+DEFINE INDEX OVERWRITE cfg_query_doc_code_fts  ON cfg_query_doc FIELDS code
+    FULLTEXT ANALYZER graph1c_ru BM25 HIGHLIGHTS;
+
+-- ─────────────────────── Рабочие запросы конфигурации ────────────────────────
+--
+-- 10 056 текстов запросов из .bsl выгрузки. Это корпус рекомендаций: справка
+-- описывает грамматику, а здесь — то, как запросы пишут в этой конфигурации.
+-- Загружается командой queries-load, apply её не сносит.
+DEFINE TABLE OVERWRITE cfg_query_text SCHEMAFULL;
+DEFINE FIELD OVERWRITE id       ON cfg_query_text TYPE string;   -- путь:строка
+DEFINE FIELD OVERWRITE module   ON cfg_query_text TYPE string;   -- Documents/Заказ/Ext/ObjectModule.bsl
+DEFINE FIELD OVERWRITE line     ON cfg_query_text TYPE int;      -- строка начала запроса
+DEFINE FIELD OVERWRITE text     ON cfg_query_text TYPE string;   -- текст запроса
+DEFINE FIELD OVERWRITE lines    ON cfg_query_text TYPE int;      -- строк в тексте
+DEFINE FIELD OVERWRITE chars    ON cfg_query_text TYPE int;      -- символов в тексте
+DEFINE FIELD OVERWRITE has_temp ON cfg_query_text TYPE bool DEFAULT false;  -- ПОМЕСТИТЬ
+DEFINE FIELD OVERWRITE has_sub  ON cfg_query_text TYPE bool DEFAULT false;  -- вложенный запрос
+DEFINE FIELD OVERWRITE has_uni  ON cfg_query_text TYPE bool DEFAULT false;  -- ОБЪЕДИНИТЬ
+-- Текст собран конкатенацией: «Документ.» + ИмяТаблицы. Имена таблиц в нём
+-- потеряны, поэтому такие записи помечены и не годятся для поиска примеров.
+DEFINE FIELD OVERWRITE assembled ON cfg_query_text TYPE bool DEFAULT false;
+-- Таблицы-источники, которые использует запрос: Справочник.Товары,
+-- РегистрНакопления.ТоварыВРезервеНаСкладах.Остатки и т. п.
+DEFINE FIELD OVERWRITE tables   ON cfg_query_text TYPE array<string> DEFAULT [];
+-- Связь с модулем-владельцем: идентификатор cfg_module совпадает с путём,
+-- поэтому связь точная и ищется обычным выбором.
+DEFINE FIELD OVERWRITE mod      ON cfg_query_text TYPE option<record<cfg_module>>;
+DEFINE INDEX OVERWRITE cfg_query_text_module ON cfg_query_text FIELDS module;
+DEFINE INDEX OVERWRITE cfg_query_text_tables ON cfg_query_text FIELDS tables;
+-- tables — массив имён таблиц, FULLTEXT по нему не строится: поиск по нему
+-- идёт предикатом tables CONTAINS, а полнотекст — только по тексту запроса.
+DEFINE INDEX OVERWRITE cfg_query_text_text_fts ON cfg_query_text FIELDS text
+    FULLTEXT ANALYZER graph1c_ru BM25 HIGHLIGHTS;

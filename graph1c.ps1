@@ -22,7 +22,7 @@ param(
     [string]$Команда = 'help',
 
     # Каталог XML-выгрузки конфигурации.
-    [string]$Cfg = '..\1С_Конфигурация_УТ10Монарх',
+    [string]$Cfg = '..\1С_Конфигурация_УТ10Монарх09-10-2026-m16',
 
     # Подключение к SurrealDB.
     # Имена -Namespace/-Database, а не -Ns/-Db: короткое -Db в PowerShell
@@ -120,6 +120,22 @@ graph1c — цели
     }
 
     'web-build' { СобратьWeb }
+
+    'queries-load' { Выполнить (@('queries-load', '-cfg', $Cfg) + $подключение) }
+
+    'guide-load' {
+        Собрать
+        # Файл главы называется с пробелами и двойным подчёркиванием, поэтому
+        # ищем по маске, а не перечисляем имя в параметре.
+        $глава = @(Get-ChildItem -LiteralPath $root -File -Filter "*Работа с запросами*.htm*" |
+                    Sort-Object Name | Select-Object -First 1)
+        if(-not $глава) {
+            Write-Host "глава не найдена в $root" -ForegroundColor Red
+            exit 1
+        }
+        Write-Host ("глава: " + $глава[0].Name) -ForegroundColor DarkGray
+        & $binary guide-load -guide $глава[0].FullName
+    }
 
     'update'   { Выполнить (@('update', '-cfg', $Cfg) + $подключение) }
     'ingest'   { Выполнить (@('ingest', '-cfg', $Cfg) + $подключение) }
