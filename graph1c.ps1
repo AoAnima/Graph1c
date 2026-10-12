@@ -38,6 +38,9 @@ param(
     # Сколько ждать тишины после события, прежде чем разбирать.
     [string]$Debounce = '30s',
 
+    # Файл главы «Работа с запросами» для guide-load. Пусто — искать по проекту.
+    [string]$Guide = '',
+
     # Подключение к SurrealDB.
     # Имена -Namespace/-Database, а не -Ns/-Db: короткое -Db в PowerShell
     # конфликтует со встроенным псевдонимом -Debug и скрипт не запускается.
@@ -64,29 +67,47 @@ $go     = 'C:\go\bin\go.exe'
 Set-Location $root
 if (-not (Test-Path $go)) { $go = 'go' }
 
-function Собрать {
-    Write-Host "собираю $binary" -ForegroundColor DarkGray
-    & $go build -o $binary '.\cmd\graph1c'
-    if ($LASTEXITCODE -ne 0) { throw "сборка не удалась: $LASTEXITCODE" }
+# СобратьПрограмму собирает бинарь, когда это возможно, и берёт готовый, когда
+# невозможно.
+#
+# Зачем это сложнее, чем просто вызвать go build. Скрипт один и тот же и в
+# рабочем проекте, и в распакованном релиз-пакете. В пакете исходников нет
+# (они кладутся только по --with-source), но бинари уже собраны. Без этой
+# проверки любой запуск на развёрнутой машине падал бы на попытке собрать то,
+# чего собрать не из чего, — и падал бы молча, если бы Go был установлен.
+#
+# Четыре случая:
+#   есть бинарь и есть исходники -> собираем, бинарь мог устареть
+#   есть бинарь, нет исходников  -> берём готовый
+#   нет бинаря, есть исходники   -> собираем
+#   нет ни того, ни другого       -> это неисправимо, падаем с внятным текстом
+function СобратьПрограмму {
+    param(
+        [Parameter(Mandatory)] [string]$Имя,
+        [Parameter(Mandatory)] [string]$Цель,
+        [Parameter(Mandatory)] [string]$Исходник
+    )
+
+    $бинарьЕсть = Test-Path $Цель
+    $исходникиЕсть = Test-Path $Исходник
+
+    if ($бинарьЕсть -and -not $исходникиЕсть) {
+        Write-Host "$Имя уже собран, исходников в пакете нет — беру готовый" -ForegroundColor DarkGray
+        return
+    }
+    if (-not $бинарьЕсть -and -not $исходникиЕсть) {
+        throw "$Имя нет ни готовым ($Цель), ни исходниками ($Исходник). Соберите пакет заново или запустите release.py --with-source"
+    }
+
+    Write-Host "собираю $Цель" -ForegroundColor DarkGray
+    & $go build -o $Цель $Исходник
+    if ($LASTEXITCODE -ne 0) { throw "сборка $Имя не удалась: $LASTEXITCODE" }
 }
 
-function СобратьMcp {
-    Write-Host "собираю $mcp" -ForegroundColor DarkGray
-    & $go build -o $mcp '.\cmd\graph1c-mcp'
-    if ($LASTEXITCODE -ne 0) { throw "сборка mcp не удалась: $LASTEXITCODE" }
-}
-
-function СобратьWeb {
-    Write-Host "собираю $web" -ForegroundColor DarkGray
-    & $go build -o $web '.\cmd\graph1c-web'
-    if ($LASTEXITCODE -ne 0) { throw "сборка web не удалась: $LASTEXITCODE" }
-}
-
-function СобратьWatch {
-    Write-Host "собираю $watch" -ForegroundColor DarkGray
-    & $go build -o $watch '.\cmd\graph1c-watch'
-    if ($LASTEXITCODE -ne 0) { throw "сборка watch не удалась: $LASTEXITCODE" }
-}
+function Собрать       { СобратьПрограмму -Имя 'graph1c'      -Цель $binary -Исходник '.\cmd\graph1c' }
+function СобратьMcp    { СобратьПрограмму -Имя 'graph1c-mcp'  -Цель $mcp    -Исходник '.\cmd\graph1c-mcp' }
+function СобратьWeb    { СобратьПрограмму -Имя 'graph1c-web'  -Цель $web    -Исходник '.\cmd\graph1c-web' }
+function СобратьWatch  { СобратьПрограмму -Имя 'graph1c-watch' -Цель $watch -Исходник '.\cmd\graph1c-watch' }
 
 # Запустить graph1c с заданными аргументами, предварительно собрав бинарь.
 function Выполнить {
@@ -176,16 +197,33 @@ watch по умолчанию: режим $Mode, страховка $Interval, �
 
     'guide-load' {
         Собрать
-        # Файл главы называется с пробелами и двойным подчёркиванием, поэтому
-        # ищем по маске, а не перечисляем имя в параметре.
-        $глава = @(Get-ChildItem -LiteralPath $root -File -Filter "*Работа с запросами*.htm*" |
-                    Sort-Object Name | Select-Object -First 1)
-        if(-not $глава) {
-            Write-Host "глава не найдена в $root" -ForegroundColor Red
-            exit 1
+
+        # Путь к главе можно задать явно. Это надёжнее поиска: в рабочем
+        # проекте глава лежит в корне, а в распакованном релиз-пакете — в
+        # подпапке справка\. Поиск только в корне на развёрнутой машине
+        # заканчивался словами «глава не найдена», хотя глава рядом.
+        if ($Guide) {
+            if (-not (Test-Path -LiteralPath $Guide)) {
+                Write-Host "файл главы не найден: $Guide" -ForegroundColor Red
+                exit 1
+            }
+            $глава = @(Get-Item -LiteralPath $Guide)
         }
-        Write-Host ("глава: " + $глава[0].Name) -ForegroundColor DarkGray
+        else {
+            # Имя файла содержит пробелы и двойное подчёркивание, поэтому
+            # ищем по маске, а не перечисляем имя. Поиск с -Recurse обязателен:
+            # без него подпапка справка\ не просматривается.
+            $глава = @(Get-ChildItem -LiteralPath $root -Recurse -File -Filter "*Работа с запросами*.htm*" |
+                        Sort-Object Name | Select-Object -First 1)
+            if (-not $глава) {
+                Write-Host "глава не найдена в $root (искали во всех подпапках)" -ForegroundColor Red
+                Write-Host "укажите путь явно: .\graph1c.ps1 guide-load -Guide <файл.htm>" -ForegroundColor Red
+                exit 1
+            }
+        }
+        Write-Host ("глава: " + $глава[0].FullName.Replace($root, '')) -ForegroundColor DarkGray
         & $binary guide-load -guide $глава[0].FullName
+        if ($LASTEXITCODE -ne 0) { throw "guide-load завершился с кодом $LASTEXITCODE" }
     }
 
     'update'   { Выполнить (@('update', '-cfg', $Cfg) + $подключение) }
