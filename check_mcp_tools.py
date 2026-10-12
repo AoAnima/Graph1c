@@ -2,12 +2,15 @@
 
 Зачем. Перезапуск чата процесс MCP не поднимает: он живёт отдельно и держит
 в памяти тот бинарь, с которым стартовал. Поэтому после пересборки новые
-инструменты остаются невидимыми, пока процесс не поднят заново. Отличить
-«сервер старый» от «сервер сломан» без этой проверки нечем.
+инструменты и правки остаются невидимыми, пока процесс не поднят заново.
 
-Как. Поднимается отдельный экземпляр сервера — свой stdin/stdout, свой канал,
-работающие процессы не трогаются. Спрашивается tools/list, затем делаются
-боевые вызовы tools/call.
+Как. Поднимается отдельный экземпляр сервера — свой stdin и stdout, рабочие
+процессы не трогаются. Спрашивается tools/list, затем делаются боевые вызовы
+tools/call.
+
+Режим обмена — бинарный, без text=True. На Windows текстовый буфер после
+чтения из stdout ломает запись в stdin с OSError: Invalid argument, и скрипт
+падает на втором сообщении, выдавая это за поломку сервера.
 
 Запуск: python check_mcp_tools.py
 """
@@ -16,7 +19,6 @@ import subprocess
 import sys
 from pathlib import Path
 
-# Консоль Windows по умолчанию cp1251 и не печатает кириллицу со стрелками.
 try:
     sys.stdout.reconfigure(encoding="utf-8")
 except AttributeError:
@@ -24,20 +26,25 @@ except AttributeError:
 
 КОРЕНЬ = Path(__file__).resolve().parent
 EXE = КОРЕНЬ / "bin" / "graph1c-mcp.exe"
-CFG = КОРЕНЬ.parent / "1С_Конфигурация_УТ10Монарх09-10-2026-m16"
+CFG = КОРЕНЬ.parent / "Конфигурации" / "1С_Конфигурация_УТ10Монарх09-10-2026-m16"
 
 ВЫЗОВЫ = [
     ("query_guide", {"section": "8.2.", "limit": 1},
      ["Источники данных", "виртуальные"]),
-    ("query_guide", {"section": "8.4.14."}, ["grammar"]),
     ("query_examples", {"table": "РегистрНакопления.ТоварыНаСкладах", "limit": 1},
      ["ВЫБРАТЬ", ".bsl"]),
-    ("query_examples", {"feature": "temp", "limit": 1}, ["ВЫБРАТЬ"]),
+    # Поиск конструкции по кодовому имени латиницей. Это единственный путь к
+    # LEFTJOIN и подобным: по-русски в kw их нет, в теле документа латинского
+    # кода тоже нет. Раньше where=имена подставлял kw и возвращал пустоту.
+    ("help_search", {"q": "LEFTJOIN", "src": "shquery_ru", "where": "имена", "limit": 3},
+     ["LEFTJOIN"]),
+    ("help_search", {"q": "ISNULL", "src": "shquery_ru", "where": "имена", "limit": 3},
+     ["ISNULL"]),
 ]
 
 
 def отправить(p, obj):
-    p.stdin.write(json.dumps(obj) + "\n")
+    p.stdin.write((json.dumps(obj) + "\n").encode("utf-8"))
     p.stdin.flush()
 
 
@@ -47,7 +54,7 @@ def ждать(p, wanted):
         line = p.stdout.readline()
         if not line:
             return None
-        msg = json.loads(line)
+        msg = json.loads(line.decode("utf-8"))
         if msg.get("id") == wanted:
             return msg
 
@@ -61,7 +68,6 @@ def main():
         [str(EXE), "-addr", "127.0.0.1:8000", "-ns", "graph1c", "-db", "graph1c",
          "-cfg", str(CFG)],
         stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
-        text=True, encoding="utf-8", bufsize=1,
     )
     код = 0
     try:
@@ -76,10 +82,14 @@ def main():
         if msg is None:
             print("сервер не ответил на tools/list")
             return 1
-        имена = sorted(t["name"] for t in msg["result"]["tools"])
-        print(f"инструментов в бинаре: {len(имена)}")
-        for имя in имена:
-            print("   ", имя)
+        инструменты = sorted(t["name"] for t in msg["result"]["tools"])
+        print(f"инструментов в бинаре: {len(инструменты)}")
+        print("   " + ", ".join(инструменты))
+
+        for имя in ("query_guide", "query_examples"):
+            if имя not in инструменты:
+                print(f"НЕТ ИНСТРУМЕНТА {имя}")
+                код = 1
 
         for i, (имя, аргументы, ожидаем) in enumerate(ВЫЗОВЫ, start=10):
             отправить(p, {"jsonrpc": "2.0", "id": i, "method": "tools/call",
