@@ -25,6 +25,16 @@
     python release.py --with-surrealdb     положить рядом и SurrealDB
     python release.py --with-source        добавить исходники Go
     python release.py --skip-build         не пересобирать бинари
+    python release.py --build-tries 10     дольше терпеть блокировку антивируса
+
+Что делать, если сборка падает с «Access is denied»
+
+Линкер Go сначала собирает программу во временном каталоге, и лишь потом
+копирует её в -o. Антивирус на этой машине (Kaspersky) периодически
+перехватывает новый .exe во временном каталоге, и сборка падает с отказом в
+доступе — при полностью верном исходнике. Скрипт отличает это от настоящей
+ошибки и повторяет сборку. Если не помогло, добавьте проект в исключения
+антивируса.
 """
 
 from __future__ import annotations
@@ -35,6 +45,7 @@ import json
 import shutil
 import subprocess
 import sys
+import time
 import zipfile
 from datetime import datetime, timezone
 from pathlib import Path
@@ -93,8 +104,31 @@ def найти_go() -> str:
     sys.exit(2)
 
 
-def собрать_бинари(каталог: Path, go: str, пропустить: bool) -> None:
-    """Собирает все программы пакета в каталог."""
+def похоже_на_внешнюю_блокировку(вывод: str) -> bool:
+    """Отличает блокировку файла извне от настоящей ошибки сборки.
+
+    Линкер Go сначала собирает программу во временном каталоге и лишь потом
+    копирует в -o. Если временный каталог перехватывает антивирус, ошибка
+    выглядит как «Access is denied» на пути в %TEMP%, и никакого отношения к
+    исходнику не имеет. На этой машине так ведёт себя Kaspersky: пять сборок
+    подряд отказали, шестая прошла без изменений в коде.
+    """
+    признаки = (
+        "Access is denied",
+        "Permission denied",
+        "being used by another process",
+        "Access is denied by another process",
+    )
+    return any(признак in вывод for признак in признаки)
+
+
+def собрать_бинари(каталог: Path, go: str, пропустить: bool, попыток: int) -> None:
+    """Собирает все программы пакета в каталог.
+
+    Сборка повторяется: блокировка антивирусом длится секунды, и одна повторная
+    попытка через паузу снимает её. Без повторов сборка пакета зависит от того,
+    что в этот момент антивирус занят чем-то другим.
+    """
     if пропустить:
         print("сборка пропущена (-SkipBuild), беру текущие бинари")
         return
@@ -104,13 +138,36 @@ def собрать_бинари(каталог: Path, go: str, пропусти�
     for имя, исходник in ПРОГРАММЫ:
         цель = каталог / f"{имя}.exe"
         команда = [go, "build", "-o", str(цель), f".\\{исходник}"]
-        print(f"  {имя}", flush=True)
-        итог = subprocess.run(команда, cwd=ПРОЕКТ, capture_output=True, text=True, encoding="utf-8")
-        if итог.returncode != 0:
-            print(итог.stdout)
-            print(итог.stderr, file=sys.stderr)
-            print(f"СБОРКА {имя} НЕ УДАЛАСЬ", file=sys.stderr)
-            sys.exit(3)
+
+        for попытка in range(1, попыток + 1):
+            итог = subprocess.run(команда, cwd=ПРОЕКТ, capture_output=True,
+                                  text=True, encoding="utf-8", errors="replace")
+            if итог.returncode == 0:
+                if попытка > 1:
+                    print(f"  {имя} — собрана с {попытка}-й попытки")
+                else:
+                    print(f"  {имя}", flush=True)
+                break
+
+            вывод = (итог.stdout or "") + (итог.stderr or "")
+            последняя = попытка == попыток
+            if последняя:
+                print(итог.stdout)
+                print(итог.stderr, file=sys.stderr)
+                print(f"СБОРКА {имя} НЕ УДАЛАСЬ", file=sys.stderr)
+                sys.exit(3)
+
+            if похоже_на_внешнюю_блокировку(вывод):
+                пауза = 5 * попытка
+                print(f"  {имя}: файл перехватывает антивирус, жду {пауза} с "
+                      f"и повторяю ({попытка}/{попыток})", flush=True)
+            else:
+                # Настоящая ошибка исходника: повтор её не исправит.
+                print(итог.stdout)
+                print(итог.stderr, file=sys.stderr)
+                print(f"СБОРКА {имя} НЕ УДАЛАСЬ", file=sys.stderr)
+                sys.exit(3)
+            time.sleep(пауза)
 
 
 def положить_исходник(имя: str) -> Path:
@@ -295,6 +352,8 @@ def главная() -> int:
                         help="добавить исходники Go")
     разбор.add_argument("--skip-build", action="store_true",
                         help="не пересобирать бинари, взять текущие")
+    разбор.add_argument("--build-tries", type=int, default=5,
+                        help="сколько раз повторять сборку при блокировке антивирусом")
     разбор.add_argument("--keep", action="store_true",
                         help="не удалять распакованный состав, только архив")
     аргументы = разбор.parse_args()
@@ -315,7 +374,7 @@ def главная() -> int:
     # шаг копирования ищет их не там, где они лежат, и пакет уезжает без
     # программ — причём с предупреждением в конце, когда уже поздно.
     папка_программ = состав / "graph1c" / "bin"
-    собрать_бинари(папка_программ, go, аргументы.skip_build)
+    собрать_бинари(папка_программ, go, аргументы.skip_build, аргументы.build_tries)
 
     замечания, критичное = собрать_состав(
         состав, аргументы.with_surrealdb, аргументы.with_source)
