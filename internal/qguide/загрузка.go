@@ -1,6 +1,7 @@
 package qguide
 
 import (
+	"encoding/json"
 	"fmt"
 	"strings"
 
@@ -77,14 +78,25 @@ func Залить(к *store.Клиент, путь string, журнал func(str
 // Нужны, чтобы агент видел оба описания сразу: методику из главы и грамматику
 // из корпуса справки. Совпадение — по точному заголовку; заголовки в главе
 // повторяют названия документов справки («Внутреннее соединение» и т. п.).
+// ключСправки собирает часть идентификатора документа справки.
+//
+// У записи help_doc идентификатор устроен как help_doc:src#name.
+// Поэтому type::record нужен именно «src#name», а не готовый
+// идентификатор: обёртка готового даст
+// help_doc:help_doc:shquery_ru#..., и ребро укажет в никуда — без ошибки
+// при записи и с пустым результатом при обходе.
+func ключСправки(источник, имя string) string {
+	return источник + "#" + имя
+}
+
 func СвестиСправку(к *store.Клиент, журнал func(string, ...any)) (int, error) {
 	ответы, err := к.Выполнить(
-		"SELECT id, title FROM cfg_query_doc WHERE title != '' GROUP BY id, title")
+		"SELECT number, title FROM cfg_query_doc WHERE title != '' GROUP BY number, title")
 	if err != nil {
 		return 0, fmt.Errorf("чтение справочника: %w", err)
 	}
 	var разделы []struct {
-		Ид       string `json:"id"`
+		Номер    string `json:"number"`
 		Название string `json:"title"`
 	}
 	if len(ответы) > 0 {
@@ -93,15 +105,20 @@ func СвестиСправку(к *store.Клиент, журнал func(string
 		}
 	}
 
+	// Берём src и name, а не готовый id: идентификатор справки уже собран как
+	// help_doc:`src#name`, и оборачивать его в type::record второй раз нельзя —
+	// получится help_doc:`help_doc:`shquery_ru#…``, ребро в пустоту. Ссылка
+	// при этом не ошибка, а молчаливая пустота при обходе.
 	ответы, err = к.Выполнить(
-		"SELECT title, id FROM help_doc WHERE src = 'shquery_ru' AND title != '' " +
-			"GROUP BY title, id")
+		"SELECT title, src, name FROM help_doc WHERE src = 'shquery_ru' AND title != '' " +
+			"GROUP BY title, src, name")
 	if err != nil {
 		return 0, fmt.Errorf("чтение справки: %w", err)
 	}
 	var документы []struct {
 		Название string `json:"title"`
-		Ид       string `json:"id"`
+		Источник string `json:"src"`
+		Имя      string `json:"name"`
 	}
 	if len(ответы) > 0 {
 		if err := распаковать(ответы[0].Result, &документы); err != nil {
@@ -111,12 +128,17 @@ func СвестиСправку(к *store.Клиент, журнал func(string
 
 	поиск := make(map[string]string, len(документы))
 	for _, д := range документы {
-		поиск[д.Название] = д.Ид
+		поиск[д.Название] = ключСправки(д.Источник, д.Имя)
 	}
 
-	// По одному UPDATE на раздел: SET ref = (a, b) читается как кортеж и
-	// падает на «expected this delimiter to close».
-	итог := 0
+	// Отбор по полю number, а не по id: поле id в SurrealDB — это идентификатор
+	// записи целиком («cfg_query_doc:`8.4.13`»), и сравнение id = '8.4.13'
+	// молча не находит ничего. UPDATE без ошибки вернёт пусто, и грузчик отчитается
+	// о связях, которых нет.
+	//
+	// По одному UPDATE на раздел: SET ref = (a, b) читается как кортеж и падает
+	// на «expected this delimiter to close».
+	запланировано := 0
 	порция := 50
 	for начало := 0; начало < len(разделы); начало += порция {
 		конец := начало + порция
@@ -130,18 +152,42 @@ func СвестиСправку(к *store.Клиент, журнал func(string
 				continue
 			}
 			запросы = append(запросы, fmt.Sprintf(
-				"UPDATE cfg_query_doc SET ref = %s WHERE id = %s;",
-				идЗапись("help_doc", ид), кавычка(р.Ид)))
-			итог++
+				"UPDATE cfg_query_doc SET ref = %s WHERE number = %s;",
+				идЗапись("help_doc", ид), кавычка(р.Номер)))
+			запланировано++
 		}
 		if len(запросы) == 0 {
 			continue
 		}
-		_, err := к.Выполнить(strings.Join(запросы, " ") + " RETURN NONE;")
-		if err != nil {
-			return итог, fmt.Errorf("связывание %d-%d: %w", начало, конец, err)
+		if _, err := к.Выполнить(strings.Join(запросы, " ") + " RETURN NONE;"); err != nil {
+			return 0, fmt.Errorf("связывание %d-%d: %w", начало, конец, err)
 		}
 	}
-	журнал("справочник связан с грамматикой: %d разделов", итог)
+
+	// Сверяем факт, а не намерение: UPDATE, не нашедший записи, ошибки не даёт.
+	ответы, err = к.Выполнить(
+		"SELECT count() AS n FROM cfg_query_doc WHERE ref != NONE GROUP ALL;")
+	if err != nil {
+		return 0, fmt.Errorf("сверка связей с грамматикой: %w", err)
+	}
+	var счётчики []struct {
+		N int `json:"n"`
+	}
+	if len(ответы) > 0 && len(ответы[0].Result) > 0 {
+		if err := json.Unmarshal(ответы[0].Result, &счётчики); err != nil {
+			return 0, fmt.Errorf("разбор ответа сверки: %w", err)
+		}
+	}
+	итог := 0
+	if len(счётчики) > 0 {
+		итог = счётчики[0].N
+	}
+	if запланировано > 0 && итог == 0 {
+		return 0, fmt.Errorf(
+			"запланировано связей %d, но в базе ни одной — отбор не сработал",
+			запланировано)
+	}
+	журнал("справочник связан с грамматикой: %d разделов из %d найденных",
+		итог, запланировано)
 	return итог, nil
 }
