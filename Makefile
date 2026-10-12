@@ -15,9 +15,16 @@ GO   ?= go
 BIN  := bin/graph1c.exe
 MCP  := bin/graph1c-mcp.exe
 WEB  := bin/graph1c-web.exe
+WATCH := bin/graph1c-watch.exe
 SRC  := ./cmd/graph1c
 MCPSRC := ./cmd/graph1c-mcp
 WEBSRC := ./cmd/graph1c-web
+WATCHSRC := ./cmd/graph1c-watch
+
+# Как следит watcher за выгрузкой и как часто страхует по опросу.
+MODE     ?= fs
+INTERVAL ?= 5m
+DEBOUNCE ?= 30s
 
 # Адрес веб-панели.
 LISTEN ?= 127.0.0.1:8099
@@ -25,7 +32,7 @@ LISTEN ?= 127.0.0.1:8099
 # Общие флаги подключения для всех команд.
 ПОДКЛЮЧЕНИЕ := -addr $(ADDR) -user $(USER) -pass $(PASS) -ns $(NS) -db $(DB)
 
-.PHONY: help build update ingest verify counters probe apply test clean mcp mcp-build web web-build
+.PHONY: help build update ingest verify counters probe apply test clean mcp mcp-build web web-build watch watch-build watch-once
 
 help:
 	@echo "graph1c — цели Makefile"
@@ -38,6 +45,8 @@ help:
 	@echo "  make probe     что лежит в базе"
 	@echo "  make mcp       запустить MCP-сервер по stdio"
 	@echo "  make web       запустить веб-панель на $(LISTEN)"
+	@echo "  make watch     следить за выгрузкой и разбирать её при изменениях"
+	@echo "  make watch-once  одна проверка и выход (для расписания)"
 	@echo "  make apply     применить schema.surql"
 	@echo "  make test      прогнать тесты"
 	@echo "  make clean     убрать bin"
@@ -85,6 +94,17 @@ web-build:
 
 web: web-build
 	$(WEB) -listen $(LISTEN) $(ПОДКЛЮЧЕНИЕ)
+
+watch-build:
+	$(GO) build -o $(WATCH) $(WATCHSRC)
+
+# Следить за выгрузкой: при изменениях запускает update, queries-load, verify.
+watch: watch-build build
+	$(WATCH) -cfg "$(CFG)" -mode $(MODE) -interval $(INTERVAL) -debounce $(DEBOUNCE) $(ПОДКЛЮЧЕНИЕ)
+
+# Одна проверка и выход: ненулевой код возврата, если разбор не удался.
+watch-once: watch-build build
+	$(WATCH) -cfg "$(CFG)" -once $(ПОДКЛЮЧЕНИЕ)
 
 clean:
 	@if exist bin rmdir /s /q bin
