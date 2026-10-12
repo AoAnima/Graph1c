@@ -127,6 +127,21 @@ DEFINE INDEX  OVERWRITE cfg_ref_out ON cfg_ref FIELDS out;
   Отсюда правило: пишем **все** колонки, а не только изменяемые.
 - **`DEFINE FIELD OVERWRITE` не удаляет старые поля.** После правки схемы нужен
   `REMOVE TABLE`, что `apply` и `ingest` делают сами.
+- **Псевдонимы только латиницей.** `... AS балл` не разберётся:
+  `Parse error: Invalid token`. Кириллица допустима в строковых литералах и в
+  именах полей, но не в `AS`.
+- **Полнотекстовый индекс обслуживает ровно одно поле.** `FIELDS a, b c
+  FULLTEXT ANALYZER …` падает с `Expected one column`. На каждое поле — свой
+  индекс.
+- **FULLTEXT, а не SEARCH.** Записывать надо `FULLTEXT ANALYZER`, иначе
+  `Unexpected token` на слове `SEARCH`.
+
+### Таблицы вне `apply`
+
+`cfg_query_doc` (83 раздела главы 8) и `cfg_query_text` (3775 текстов запросов)
+перечислены в `справка`, а не в `таблицы`: `apply` их не сносит, `update` не
+перезаписывает. Первая грузится из файла документации командой `guide-load`,
+вторая — из выгрузки командой `queries-load`.
 
 Посмотреть, что реально объявлено: `INFO FOR TABLE cfg_object;`
 
