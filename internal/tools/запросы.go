@@ -3,6 +3,7 @@ package tools
 import (
 	"context"
 	"fmt"
+	"strconv"
 	"strings"
 
 	"graph1c/internal/mcp"
@@ -65,18 +66,15 @@ func (г *Граф) queryGuide(ctx context.Context, args map[string]any) (*mcp.T
 		// поле, и смешивать заголовок с текстом в условии нельзя.
 		var шаги []шаг
 		for i, поле := range []string{"title", "body", "code"} {
-			условие := условиеПоиска(слова, i+1)
-			if условие == "" {
-				continue
-			}
+			условие := условиеПоиска(поле, слова, i+1)
 			шаги = append(шаги, шаг{
 				имя: "найдено в " + поле,
 				текст: fmt.Sprintf(
 					"SELECT number, title, depth, code_count, "+
 						"search::score(%d) AS score, "+
 						"string::slice(body, 0, 1200) AS fragment "+
-						"FROM cfg_query_doc WHERE %s.%s LIMIT %d",
-					i+1, поле, условие, лимит),
+						"FROM cfg_query_doc WHERE %s LIMIT %d",
+					i+1, условие, лимит),
 			})
 		}
 		return г.выполнить(шаги...), nil
@@ -147,14 +145,26 @@ func (г *Граф) queryExamples(ctx context.Context, args map[string]any) (*mc
 		шаги = append(шаги, шаг{"примеры по словам " + запрос, fmt.Sprintf(
 			"SELECT module, line, lines, chars, tables, "+
 				"string::slice(text, 0, 4000) AS text "+
-				"FROM cfg_query_text WHERE (%s) AND text @1@ %s "+
-				"ORDER BY search::score(1) DESC LIMIT %d",
-			соединить(где, " AND "), кавычка(слова[0]), лимит)})
+				"FROM cfg_query_text WHERE (%s) AND (%s) "+
+				"ORDER BY chars ASC LIMIT %d",
+			соединить(где, " AND "),
+			условиеПоиска("text", слова, 1), лимит)})
+	}
+	if len(шаги) == 0 && свойство != "" {
+		// feature без таблицы и без слова — законный вопрос: «покажи запросы,
+		// где есть временные таблицы». Раньше такой вызов отказывал с требованием
+		// указать table или q, хотя описание инструмента обещает отбор по
+		// конструкции, а конструкция как раз и задана.
+		шаги = append(шаги, шаг{"примеры с признаком " + свойство, fmt.Sprintf(
+			"SELECT module, line, lines, chars, tables, "+
+				"string::slice(text, 0, 4000) AS text "+
+				"FROM cfg_query_text WHERE (%s) ORDER BY %s LIMIT %d",
+			соединить(где, " AND "), порядок, лимит)})
 	}
 	if len(шаги) == 0 {
 		return mcp.ErrorResult(
-			"нужен table (например РегистрНакопления.ТоварыНаСкладах) " +
-				"или q (слово в тексте запроса)"), nil
+			"нужен table (например РегистрНакопления.ТоварыНаСкладах), " +
+				"q (слово в тексте запроса) или feature (temp, sub, uni)"), nil
 	}
 	return г.выполнить(шаги...), nil
 }
@@ -164,12 +174,22 @@ func (г *Граф) queryExamples(ctx context.Context, args map[string]any) (*mc
 // Слова соединяются через ИЛИ, а не через И: анализатор не умеет словоформу,
 // и запрос «соединение временных таблиц» при И не нашёл бы ничего, хотя
 // раздел «Временные таблицы» есть. С ИЛИ лишнее слово расширяет выдачу.
-func условиеПоиска(слова []string, номерУсловия int) string {
+//
+// Само условие начинается с @N@ без имени поля, поэтому перед склейкой нужен
+// пробел, а не точка: «title.@1@ 'слово» не разбирается.
+func условиеПоиска(поле string, слова []string, номерУсловия int) string {
 	условия := make([]string, 0, len(слова))
 	for _, с := range слова {
-		условия = append(условия, fmt.Sprintf("@%d@ %s", номерУсловия, кавычка(с)))
+		// Имя поля повторяется на каждое слово. Условие MATCHES допустимо
+		// только в начале выражения: «@1@ 'a' OR @1@ 'b'» не разбирается,
+		// а «title @1@ 'a' OR title @1@ 'b'» — разбирается.
+		условия = append(условия,
+			поле+" @"+strconv.Itoa(номерУсловия)+"@ "+кавычка(с))
 	}
-	return strings.Join(условия, " OR ")
+	// Вся цепочка ИЛИ — в скобки. Без них следующее условие отбора цепляется
+	// только к последнему члену: AND связывается крепче OR, и фильтр молча
+	// отваливается. Тот же случай, что описан в запросПоиска.
+	return "(" + strings.Join(условия, " OR ") + ")"
 }
 
 // разобратьСлова режет фразу на слова длиной от двух букв.
