@@ -13,19 +13,19 @@ ROOT = Path(__file__).resolve().parent
 NS, DB = "graph1c", "graph1c"
 AUTH = "Basic cm9vdDpyb290"  # root:root
 
-# Выгрузка 1С_Конфигурация_УТ10Монарх09-10-2026-m16 от 09.10.2026.
+# Выгрузка 1С_Конфигурация_УТ10Монарх13-10-2026 от 13.10.2026.
 # Значения сняты запросами по базе и прогоном verify, не переписаны по памяти.
 ЗАДАЧИ = [
-    ("cfg_object",      "",             3073),
-    ("cfg_member",      "",             15321),
+    ("cfg_object",      "",             3072),
+    ("cfg_member",      "",             15320),
     ("cfg_ref",         "",             3633),
-    ("cfg_use",         "",             8443),
+    ("cfg_use",         "",             8440),
     ("cfg_module",      "",             2384),
-    ("cfg_declaration", "",             49974),
-    ("cfg_method",      "",             33505),
-    ("cfg_method", "builtin = true",    1767),
-    ("cfg_call",        "",             462162),
-    ("cfg_call_freq",   "",             24297),
+    ("cfg_declaration", "",             49972),
+    ("cfg_method",      "",             33523),
+    ("cfg_method", "builtin = true",    1788),
+    ("cfg_call",        "",             462001),
+    ("cfg_call_freq",   "",             24293),
     ("help_doc",        "",             53201),
     ("cfg_alias",       "",             148733),
 ]
