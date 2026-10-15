@@ -17,6 +17,7 @@ import (
 	"strings"
 
 	"graph1c/internal/ops"
+	"graph1c/internal/paths"
 	"graph1c/internal/rebuild"
 	"graph1c/internal/store"
 )
@@ -165,10 +166,10 @@ func настройкиПоУмолчанию() ops.Настройки {
 	}
 
 	if н.Выгрузка == "" {
-		н.Выгрузка = rebuild.НайтиВыгрузку()
+		н.Выгрузка = paths.Выгрузка()
 	}
 	if н.Архивы == "" {
-		н.Архивы = rebuild.НайтиПлатформу()
+		н.Архивы = paths.Платформа()
 	}
 	return н
 }

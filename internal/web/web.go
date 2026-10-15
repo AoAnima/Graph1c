@@ -22,6 +22,7 @@ import (
 	"strings"
 
 	"graph1c/internal/ops"
+	"graph1c/internal/paths"
 	"graph1c/internal/store"
 )
 
@@ -181,7 +182,7 @@ func Новая(к *store.Клиент, каталогWeb, выгрузка stri
 		пароль:           соединение.Пароль,
 		пространство:     соединение.Пространство,
 		база:             соединение.База,
-		каталогПлатформы: НайтиПлатформу(),
+		каталогПлатформы: paths.Платформа(),
 	}
 	if err := п.загрузитьГраф(); err != nil {
 		return nil, err
