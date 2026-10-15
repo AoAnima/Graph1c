@@ -44,8 +44,19 @@ param(
     # Файл справки платформы docs.db для help-load. Пусто — искать в 1c-mcp-help.
     [string]$Docs = '',
 
+    # Каталог установки платформы с файлами .hbk для help-build.
+    # Пусто — искать в C:\Program Files (x86)\1cv8\*\bin.
+    [string]$Hbk = '',
+
     # rebuild: пересобирать принудительно, даже если база цела.
     [switch]$Force,
+
+    # release: куда положить пакет, и что в него положить.
+    [string]$Out = '',
+    [switch]$WithSurrealDB,
+    [switch]$WithSource,
+    [switch]$SkipBuild,
+    [switch]$Keep,
 
     # Подключение к SurrealDB.
     # Имена -Namespace/-Database, а не -Ns/-Db: короткое -Db в PowerShell
@@ -68,6 +79,7 @@ $binary = Join-Path $root 'bin\graph1c.exe'
 $mcp    = Join-Path $root 'bin\graph1c-mcp.exe'
 $web    = Join-Path $root 'bin\graph1c-web.exe'
 $watch  = Join-Path $root 'bin\graph1c-watch.exe'
+$release = Join-Path $root 'bin\graph1c-release.exe'
 $go     = 'C:\go\bin\go.exe'
 
 Set-Location $root
@@ -102,7 +114,7 @@ function СобратьПрограмму {
         return
     }
     if (-not $бинарьЕсть -and -not $исходникиЕсть) {
-        throw "$Имя нет ни готовым ($Цель), ни исходниками ($Исходник). Соберите пакет заново или запустите release.py --with-source"
+        throw "$Имя нет ни готовым ($Цель), ни исходниками ($Исходник). Соберите пакет заново или запустите .\graph1c.ps1 release -WithSource"
     }
 
     Write-Host "собираю $Цель" -ForegroundColor DarkGray
@@ -110,10 +122,43 @@ function СобратьПрограмму {
     if ($LASTEXITCODE -ne 0) { throw "сборка $Имя не удалась: $LASTEXITCODE" }
 }
 
+# НайтиКаталогПлатформы ищет каталог bin платформы с файлами .hbk.
+#
+# Искать приходится потому, что версия платформы стоит в пути и меняется при
+# каждом обновлении. Прописать в скрипте 8.3.27.2130 — значит через полгода
+# упереться в «каталог не найден» и не понять почему. Берётся самая свежая
+# установленная версия: сортировка по имени обратная, и при равной длине
+# номера версий это даёт нужный порядок.
+#
+# Пусто на выходе означает «платформа не установлена» — вызывающий код обязан
+# сказать об этом вслух, потому что без справки cfg_help отвечает «ничего не
+# найдено», и это неотличимо от «справка есть, но ничего не подошло».
+function НайтиКаталогПлатформы {
+    $корни = @()
+    foreach ($переменная in 'ProgramFiles(x86)', 'ProgramFiles', 'LOCALAPPDATA') {
+        $значение = [Environment]::GetEnvironmentVariable($переменная)
+        if ($значение) { $корни += (Join-Path $значение '1cv8') }
+    }
+    foreach ($корень in $корни) {
+        if (-not (Test-Path -LiteralPath $корень)) { continue }
+        $версии = @(Get-ChildItem -LiteralPath $корень -Directory -ErrorAction SilentlyContinue |
+                    Sort-Object Name -Descending)
+        foreach ($версия in $версии) {
+            $bin = Join-Path $версия.FullName 'bin'
+            if (Test-Path -LiteralPath $bin) {
+                $есть = @(Get-ChildItem -LiteralPath $bin -Filter '*.hbk' -File -ErrorAction SilentlyContinue)
+                if ($есть.Count -gt 0) { return $bin }
+            }
+        }
+    }
+    return ''
+}
+
 function Собрать       { СобратьПрограмму -Имя 'graph1c'      -Цель $binary -Исходник '.\cmd\graph1c' }
 function СобратьMcp    { СобратьПрограмму -Имя 'graph1c-mcp'  -Цель $mcp    -Исходник '.\cmd\graph1c-mcp' }
 function СобратьWeb    { СобратьПрограмму -Имя 'graph1c-web'  -Цель $web    -Исходник '.\cmd\graph1c-web' }
 function СобратьWatch  { СобратьПрограмму -Имя 'graph1c-watch' -Цель $watch -Исходник '.\cmd\graph1c-watch' }
+function СобратьRelease { СобратьПрограмму -Имя 'graph1c-release' -Цель $release -Исходник '.\cmd\graph1c-release' }
 
 # Запустить graph1c с заданными аргументами, предварительно собрав бинарь.
 function Выполнить {
@@ -135,6 +180,9 @@ graph1c — цели
   .\graph1c.ps1 update    обновить граф по новой выгрузке (инкрементально)
   .\graph1c.ps1 ingest    загрузить всё заново (полная перезагрузка)
   .\graph1c.ps1 verify    сверить счётчики с фактами
+  .\graph1c.ps1 health    проверить пригодность базы, ничего не меняя
+  .\graph1c.ps1 rebuild   починить базу, если она разъехалась
+  .\graph1c.ps1 help-build  собрать справку платформы из .hbk
   .\graph1c.ps1 counters  пересчитать частоты и счётчики
   .\graph1c.ps1 probe     что лежит в базе
   .\graph1c.ps1 mcp       запустить MCP-сервер (обычно подключает агент)
@@ -144,6 +192,8 @@ graph1c — цели
   .\graph1c.ps1 apply     применить schema.surql
   .\graph1c.ps1 test      прогнать тесты
   .\graph1c.ps1 clean     убрать bin
+  .\graph1c.ps1 release   собрать релиз-пакет в dist
+  .\graph1c.ps1 release -WithSource -Keep  пакет с исходниками, состав не удалять
 
 Путь к выгрузке по умолчанию: $Cfg
 Другой путь: .\graph1c.ps1 ingest -Cfg "..\ДругаяВыгрузка"
@@ -191,12 +241,24 @@ watch по умолчанию: режим $Mode, страховка $Interval, �
     #   6 — пересборка прошла, но база непригодна
     'rebuild' {
         Собрать
-        $docs = $Docs
-        if (-not $docs) {
-            $docs = Join-Path (Split-Path -Parent $root) '1c-mcp-help\data\docs.db'
-        }
+        $hbk = $Hbk
+        if (-not $hbk) { $hbk = НайтиКаталогПлатформы }
+
         $арг = @('rebuild', '-cfg', $Cfg) + $подключение
-        if (Test-Path -LiteralPath $docs) { $арг += @('-help', $docs) }
+        if ($hbk -and (Test-Path -LiteralPath $hbk)) {
+            $арг += @('-hbk', $hbk)
+        }
+        else {
+            # Откат на прежний путь через docs.db. Он тянет 312 МБ из соседнего
+            # проекта, поэтому к нему приходим только когда платформа не
+            # найдена, — то есть когда взять .hbk неоткуда.
+            Write-Host "каталог платформы не найден, пробую прежний путь через docs.db" -ForegroundColor Yellow
+            $docs = $Docs
+            if (-not $docs) {
+                $docs = Join-Path (Split-Path -Parent $root) '1c-mcp-help\data\docs.db'
+            }
+            if (Test-Path -LiteralPath $docs) { $арг += @('-help', $docs) }
+        }
         if ($Guide) { $арг += @('-guide', $Guide) }
         if ($Force) { $арг += '-force' }
 
@@ -237,6 +299,24 @@ watch по умолчанию: режим $Mode, страховка $Interval, �
     #
     # Загружать приходится раз в 313 МБ SQLite, и он лежит не в проекте, а в
     # соседнем 1c-mcp-help. Путь поэтому задан по умолчанию, но переопределяется.
+    # Справка платформы прямо из .hbk, без промежуточной базы.
+    #
+    # Прежний путь требовал docs.db на 312 МБ из соседнего проекта. Пока он был
+    # нужен, справка была отдельным хрупким звеном: забытый или сломанный файл
+    # давал пустую справку, а cfg_help отвечал при этом «ничего не найдено» —
+    # тем же текстом, что и на пустой базе.
+    'help-build' {
+        $hbk = $Hbk
+        if (-not $hbk) { $hbk = НайтиКаталогПлатформы }
+        if (-not $hbk) {
+            Write-Host "каталог платформы с файлами .hbk не найден" -ForegroundColor Red
+            Write-Host 'укажите путь: .\graph1c.ps1 help-build -Hbk "C:\Program Files (x86)\1cv8\8.3.27.2130\bin"' -ForegroundColor Red
+            exit 1
+        }
+        Write-Host ("справка: " + $hbk) -ForegroundColor DarkGray
+        Выполнить (@('help-build', '-hbk', $hbk) + $подключение)
+    }
+
     'help-load' {
         $docs = $Docs
         if (-not $docs) {
@@ -300,6 +380,27 @@ watch по умолчанию: режим $Mode, страховка $Interval, �
         if ($код -ne 0) { throw "тесты не прошли: $код" }
     }
 
+    # Сборка релиз-пакета: четыре программы, схема, документация, манифест и
+    # хеши. Ненулевой код — пакет не собран, и причины перечислены в выводе.
+    #
+    # Собирается программой проекта, а не скриптом: язык Go в проекте и так
+    # обязателен, а отдельный скрипт требовал бы на целевой машине ещё и
+    # интерпретатор ради одной команды.
+    'release' {
+        СобратьRelease
+        $арг = @('release')
+        if ($Out)   { $арг += @('-out', $Out) }
+        if ($WithSurrealDB) { $арг += '-with-surrealdb' }
+        if ($WithSource)    { $арг += '-with-source' }
+        if ($SkipBuild)     { $арг += '-skip-build' }
+        if ($Keep)          { $арг += '-keep' }
+
+        & $release @арг
+        if ($LASTEXITCODE -ne 0) { throw "release завершился с кодом $LASTEXITCODE" }
+    }
+
+    'release-build' { СобратьRelease }
+
     'clean' {
         if (Test-Path 'bin') { Remove-Item 'bin' -Recurse -Force }
         New-Item -ItemType Directory -Path 'bin' | Out-Null
@@ -309,7 +410,9 @@ watch по умолчанию: режим $Mode, страховка $Interval, �
     default {
         Write-Host "неизвестная команда: $Команда" -ForegroundColor Red
         Write-Host "доступные: help, build, update, ingest, verify, counters, probe, apply, test, clean,"
-        Write-Host "           mcp, web, watch, watch-once, watch-build, guide-load, queries-load, help-load"
+        Write-Host "           mcp, web, watch, watch-once, watch-build, guide-load, queries-load"
+        Write-Host "           health, rebuild, help-build, help-load"
+        Write-Host "           release, release-build"
         exit 2
     }
 }

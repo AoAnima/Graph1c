@@ -16,10 +16,12 @@ BIN  := bin/graph1c.exe
 MCP  := bin/graph1c-mcp.exe
 WEB  := bin/graph1c-web.exe
 WATCH := bin/graph1c-watch.exe
+RELEASE := bin/graph1c-release.exe
 SRC  := ./cmd/graph1c
 MCPSRC := ./cmd/graph1c-mcp
 WEBSRC := ./cmd/graph1c-web
 WATCHSRC := ./cmd/graph1c-watch
+RELEASESRC := ./cmd/graph1c-release
 
 # Как следит watcher за выгрузкой и как часто страхует по опросу.
 MODE     ?= fs
@@ -28,6 +30,11 @@ DEBOUNCE ?= 30s
 
 # Адрес веб-панели.
 LISTEN ?= 127.0.0.1:8099
+
+# Ключи сборки релиз-пакета. Пусто — обычный пакет; примеры:
+#   make release RELEASEFLAGS=-with-source
+#   make release RELEASEFLAGS="-with-source -keep"
+RELEASEFLAGS ?=
 
 # Общие флаги подключения для всех команд.
 ПОДКЛЮЧЕНИЕ := -addr $(ADDR) -user $(USER) -pass $(PASS) -ns $(NS) -db $(DB)
@@ -105,6 +112,15 @@ watch: watch-build build
 # Одна проверка и выход: ненулевой код возврата, если разбор не удался.
 watch-once: watch-build build
 	$(WATCH) -cfg "$(CFG)" -once $(ПОДКЛЮЧЕНИЕ)
+
+# Сборка релиз-пакета: четыре программы, схема, документация, манифест и хеши.
+# Пакет не собирается, если не хватает программы или схемы, — отправлять
+# получателю архив, из которого нечего запускать, незачем.
+release-build:
+	$(GO) build -o $(RELEASE) $(RELEASESRC)
+
+release: release-build
+	$(RELEASE) $(RELEASEFLAGS)
 
 clean:
 	@if exist bin rmdir /s /q bin
