@@ -71,6 +71,7 @@ from pathlib import Path
     "INSTRUCTIONS.md",
     "УСТАНОВКА.md",
     "АНТИГРАВИТИ.md",
+    "БАЗА.md",
     "АГЕНТ.md",
     "ЗАПРОСЫ.md",
     "СЛЕЖЕНИЕ.md",

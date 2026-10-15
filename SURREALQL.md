@@ -363,7 +363,7 @@ SELECT count() AS n FROM cfg_module WHERE string::starts_with(path,'Documents/З
 | `cfg_ref` | связи по типам реквизитов (RELATION) | 3633 |
 | `cfg_use` | связи по вызовам (RELATION): объект зовёт метод другого | 8440 |
 | `cfg_module` | модули `.bsl` с путём, видом и хешем | 2384 |
-| `cfg_method` | узлы методов, поле `calls` | 33523 |
+| `cfg_method` | узлы методов, поле `calls` | 33495 |
 | `cfg_declaration` | объявления методов | 49972 |
 | `cfg_call` | рёбра вызовов (RELATION) | 462001 |
 | `cfg_call_freq` | итог вызовов по методу | 24293 |

@@ -22,11 +22,11 @@ AUTH = "Basic cm9vdDpyb290"  # root:root
     ("cfg_use",         "",             8440),
     ("cfg_module",      "",             2384),
     ("cfg_declaration", "",             49972),
-    ("cfg_method",      "",             33523),
-    ("cfg_method", "builtin = true",    1788),
+    ("cfg_method",      "",             33495),
+    ("cfg_method", "builtin = true",    1760),
     ("cfg_call",        "",             462001),
     ("cfg_call_freq",   "",             24293),
-    ("help_doc",        "",             53201),
+    ("help_doc",        "",             53203),
     ("cfg_alias",       "",             148733),
 ]
 
@@ -41,7 +41,7 @@ AUTH = "Basic cm9vdDpyb290"  # root:root
 
 ФАЙЛЫ = ["ARCHITECTURE.md", "INSTRUCTIONS.md", "README.md", "SURREALQL.md",
          "plan.md", "MCP.md", "АГЕНТ.md", "ЗАПРОСЫ.md", "СЛЕЖЕНИЕ.md",
-         "УСТАНОВКА.md", "АНТИГРАВИТИ.md"]
+         "УСТАНОВКА.md", "АНТИГРАВИТИ.md", "БАЗА.md"]
 
 # Числа прошлой выгрузки, оставленные намеренно: там, где сравнение с
 # сторонним инструментом или с прежней конфигурацией. Такие строки перечислены

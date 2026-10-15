@@ -41,6 +41,9 @@ param(
     # Файл главы «Работа с запросами» для guide-load. Пусто — искать по проекту.
     [string]$Guide = '',
 
+    # Файл справки платформы docs.db для help-load. Пусто — искать в 1c-mcp-help.
+    [string]$Docs = '',
+
     # Подключение к SurrealDB.
     # Имена -Namespace/-Database, а не -Ns/-Db: короткое -Db в PowerShell
     # конфликтует со встроенным псевдонимом -Debug и скрипт не запускается.
@@ -195,6 +198,26 @@ watch по умолчанию: режим $Mode, страховка $Interval, �
 
     'queries-load' { Выполнить (@('queries-load', '-cfg', $Cfg) + $подключение) }
 
+    # Справка платформы. Команда apply пересоздаёт таблицы, и help_doc с
+    # cfg_alias после неё пусты: cfg_help и help_search молча начинают отвечать
+    # «ничего не найдено», ничем не отличаясь от «справки нет».
+    #
+    # Загружать приходится раз в 313 МБ SQLite, и он лежит не в проекте, а в
+    # соседнем 1c-mcp-help. Путь поэтому задан по умолчанию, но переопределяется.
+    'help-load' {
+        $docs = $Docs
+        if (-not $docs) {
+            $docs = Join-Path (Split-Path -Parent $root) '1c-mcp-help\data\docs.db'
+        }
+        if (-not (Test-Path -LiteralPath $docs)) {
+            Write-Host "файл справки не найден: $docs" -ForegroundColor Red
+            Write-Host "укажите путь: .\graph1c.ps1 help-load -Docs <docs.db>" -ForegroundColor Red
+            exit 1
+        }
+        Write-Host ("справка: " + $docs) -ForegroundColor DarkGray
+        Выполнить (@('help-load', '-help', $docs) + $подключение)
+    }
+
     'guide-load' {
         Собрать
 
@@ -253,7 +276,7 @@ watch по умолчанию: режим $Mode, страховка $Interval, �
     default {
         Write-Host "неизвестная команда: $Команда" -ForegroundColor Red
         Write-Host "доступные: help, build, update, ingest, verify, counters, probe, apply, test, clean,"
-        Write-Host "           mcp, web, watch, watch-once, watch-build"
+        Write-Host "           mcp, web, watch, watch-once, watch-build, guide-load, queries-load, help-load"
         exit 2
     }
 }
