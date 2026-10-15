@@ -41,7 +41,7 @@ type Узел struct {
 // Ребро — связь «объект ссылается на объект».
 type Ребро struct {
 	От    string   `json:"from"`
-	К    string   `json:"to"`
+	К     string   `json:"to"`
 	Через []string `json:"via"`
 }
 
@@ -82,11 +82,11 @@ type Описание struct {
 // ОтветСоседей — входящие и исходящие связи узла. Поле total есть у оригинала
 // и тоже считается от описаний, поэтому оно присутствует.
 type ОтветСоседей struct {
-	Ключ      string               `json:"key"`
-	Входящие  []string             `json:"incoming"`
-	Исходящие []string             `json:"outgoing"`
+	Ключ      string              `json:"key"`
+	Входящие  []string            `json:"incoming"`
+	Исходящие []string            `json:"outgoing"`
 	Описания  map[string]Описание `json:"descriptions"`
-	Всего     int                  `json:"total,omitempty"`
+	Всего     int                 `json:"total,omitempty"`
 }
 
 // записьОбъекта — узел в том виде, в каком он лежит в памяти.
@@ -242,10 +242,10 @@ func (п *Панель) загрузитьГраф() error {
 	log.Printf("связи по коду в графе: %d", len(поКоду))
 
 	var модули []struct {
-		Ид   string `json:"id"`
-		Имя  string `json:"name"`
-		Путь string `json:"path"`
-		Вид  string `json:"kind"`
+		Ид       string `json:"id"`
+		Имя      string `json:"name"`
+		Путь     string `json:"path"`
+		Вид      string `json:"kind"`
 		Владелец string `json:"owner_key"`
 	}
 	if err := п.спросить(
@@ -454,7 +454,7 @@ func (п *Панель) Обработчик() http.Handler {
 	// Страницы: / — трёхмерная, /flat.html — плоская canvas 2D,
 	// /flat_dom.html — плоская DOM 2D.
 	for адрес, имя := range map[string]string{
-		"/":             "index.html",
+		"/":              "index.html",
 		"/index.html":    "index.html",
 		"/flat.html":     "flat.html",
 		"/flat_dom.html": "flat_dom.html",

@@ -254,20 +254,20 @@ func вырезатьМетод(текст string, сСтроки, around int) s
 
 // Исходник — ответ ручки /api/source.
 type Исходник struct {
-	Имя        string    `json:"name"`
-	Объявлений int       `json:"declared"`
+	Имя        string     `json:"name"`
+	Объявлений int        `json:"declared"`
 	Фрагменты  []Фрагмент `json:"fragments"`
-	Причина    string    `json:"reason,omitempty"`
+	Причина    string     `json:"reason,omitempty"`
 }
 
 // Фрагмент — тело метода в одном модуле.
 type Фрагмент struct {
-	Путь   string           `json:"path"`
-	Строка int              `json:"line"`
-	Конец  int              `json:"endLine"`
-	Вид    string           `json:"kind,omitempty"`
+	Путь   string            `json:"path"`
+	Строка int               `json:"line"`
+	Конец  int               `json:"endLine"`
+	Вид    string            `json:"kind,omitempty"`
 	Строки []СтрокаИсходника `json:"lines"`
-	Ошибка string           `json:"error,omitempty"`
+	Ошибка string            `json:"error,omitempty"`
 }
 
 // СтрокаИсходника — строка с номером: номера нужны, чтобы открыть метод в
@@ -279,10 +279,10 @@ type СтрокаИсходника struct {
 
 // Справка — ответ ручки /api/help.
 type Справка struct {
-	Имя      string           `json:"name"`
-	Найдено  int              `json:"found"`
+	Имя      string            `json:"name"`
+	Найдено  int               `json:"found"`
 	Описания []ОписаниеСправки `json:"descriptions"`
-	Причина  string           `json:"reason,omitempty"`
+	Причина  string            `json:"reason,omitempty"`
 }
 
 // ОписаниеСправки — один документ справки об имени. Имя не Описание: это слово
@@ -342,9 +342,9 @@ func (п *Панель) ИндексМетодов() error {
 	// только на промежуточный срез. Агрегат проверяется суммой: она обязана
 	// совпасть с числом рёбер cfg_call.
 	var вызовы []struct {
-		Путь   string `json:"module_path"`
-		Имя    string `json:"name"`
-		Места  int    `json:"places"`
+		Путь  string `json:"module_path"`
+		Имя   string `json:"name"`
+		Места int    `json:"places"`
 	}
 	err = п.спросить(
 		"SELECT module.path AS module_path, out.name AS name, count() AS places "+
@@ -386,12 +386,12 @@ func (п *Панель) ИндексМетодов() error {
 
 // Модули — ответ /api/bsl: методы объекта и где они используются.
 type Модули struct {
-	Ключ         string      `json:"key"`
-	Найден       bool        `json:"found"`
-	Причина      string      `json:"reason,omitempty"`
-	ВсегоМодулей int         `json:"modules"`
-	ВсегоВызовов int         `json:"calls"`
-	Объявлено    []Метод     `json:"declared"`
+	Ключ         string     `json:"key"`
+	Найден       bool       `json:"found"`
+	Причина      string     `json:"reason,omitempty"`
+	ВсегоМодулей int        `json:"modules"`
+	ВсегоВызовов int        `json:"calls"`
+	Объявлено    []Метод    `json:"declared"`
 	Используется []Применён `json:"used"`
 }
 
@@ -534,12 +534,12 @@ type ФормаПо struct {
 
 // Формы — ответ /api/forms: формы объекта и состояние каждой.
 type Формы struct {
-	Ключ      string     `json:"key"`
-	Найден    bool       `json:"found"`
-	Причина   string     `json:"reason,omitempty"`
-	Всего     int        `json:"total"`
-	СМодулем  int        `json:"withModule"`
-	Список    []ФормаПо  `json:"forms"`
+	Ключ     string    `json:"key"`
+	Найден   bool      `json:"found"`
+	Причина  string    `json:"reason,omitempty"`
+	Всего    int       `json:"total"`
+	СМодулем int       `json:"withModule"`
+	Список   []ФормаПо `json:"forms"`
 }
 
 // формы перечисляет формы объекта и говорит, где в них код.
@@ -556,11 +556,11 @@ func (п *Панель) формы(ключ string) (*Формы, error) {
 		return nil, fmt.Errorf("объект %q не найден", ключ)
 	}
 	var состав []struct {
-		Вид   string `json:"kind"`
-		Имя   string `json:"name"`
-		Син   string `json:"syn"`
-		Тип   string `json:"type"`
-		Опис  string `json:"comment"`
+		Вид  string `json:"kind"`
+		Имя  string `json:"name"`
+		Син  string `json:"syn"`
+		Тип  string `json:"type"`
+		Опис string `json:"comment"`
 	}
 	if err := п.спросить(
 		"SELECT kind, name, syn, type, comment FROM cfg_member "+
@@ -632,11 +632,11 @@ type ГдеОбъявлен struct {
 
 // Связь — объект, связанный с методом через вызов.
 type Связь struct {
-	Ключ   string `json:"key"`
-	Вид    string `json:"kind"`   // вид объекта: ОбщийМодуль, Документ…
-	Имя    string `json:"name"`   // имя без вида
-	Сторона string `json:"side"`  // вызывает метод или вызывается им
-	Места  int    `json:"places"`
+	Ключ    string `json:"key"`
+	Вид     string `json:"kind"` // вид объекта: ОбщийМодуль, Документ…
+	Имя     string `json:"name"` // имя без вида
+	Сторона string `json:"side"` // вызывает метод или вызывается им
+	Места   int    `json:"places"`
 }
 
 // СвязиМетода — ответ /api/method: с кем этот метод связан через вызовы.
@@ -662,8 +662,8 @@ type СвязиМетода struct {
 // них надо до объектов-владельцев модулей.
 func (п *Панель) связиМетода(имя string, лимит int) (*СвязиМетода, error) {
 	// Срезы инициализируются пустыми, а не остаются nil: nil сериализуется в
-// null, и клиент, развернувший список без проверки, падал на чтении длины.
-// Пустой массив — тоже ответ «связей нет», но разбирается без ошибки.
+	// null, и клиент, развернувший список без проверки, падал на чтении длины.
+	// Пустой массив — тоже ответ «связей нет», но разбирается без ошибки.
 	о := &СвязиМетода{
 		Имя: имя, Найден: true,
 		Объявлен: []ГдеОбъявлен{},
@@ -764,8 +764,8 @@ func (п *Панель) связиМетода(имя string, лимит int) (*
 		упоминания = append(упоминания, "type::record('cfg_method', "+кавычка(з.Имя)+")")
 	}
 	var владельцы []struct {
-		Имя    string `json:"name"`
-		Ключ   string `json:"object"`
+		Имя  string `json:"name"`
+		Ключ string `json:"object"`
 	}
 	if err := п.спросить(
 		"SELECT method AS name, module.owner.key AS object FROM cfg_declaration "+
@@ -858,11 +858,11 @@ func (п *Панель) подробности(ключ string) (*Подробн
 	}
 
 	var состав []struct {
-		Вид    string `json:"kind"`
-		Имя    string `json:"name"`
-		Син    string `json:"syn"`
-		Тип    string `json:"type"`
-		Опис   string `json:"comment"`
+		Вид  string `json:"kind"`
+		Имя  string `json:"name"`
+		Син  string `json:"syn"`
+		Тип  string `json:"type"`
+		Опис string `json:"comment"`
 	}
 	err := п.спросить(
 		"SELECT kind, name, syn, type, comment FROM cfg_member "+
