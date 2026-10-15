@@ -1,0 +1,291 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+<meta charset="utf-8">
+<title>Операции — graph1c</title>
+<style>
+  :root {
+    --фон: #14161a; --плашка: #1d2026; --рамка: #2b2f38; --текст: #dfe3ea;
+    --тусклый: #8b93a3; --акцент: #5aa9e6; --хорошо: #4caf7d;
+    --плохо: #e0645f; --пишет: #e0a85f; --сносит: #e06a5f;
+  }
+  * { box-sizing: border-box; }
+  body {
+    margin: 0; padding: 24px; background: var(--фон); color: var(--текст);
+    font: 14px/1.5 "Segoe UI", system-ui, sans-serif;
+  }
+  h1 { font-size: 20px; margin: 0 0 4px; font-weight: 600; }
+  .подсказка { color: var(--тусклый); margin: 0 0 20px; max-width: 70ch; }
+  .строка { display: flex; gap: 16px; align-items: flex-start; flex-wrap: wrap; }
+  .колонка { flex: 1 1 420px; min-width: 360px; }
+
+  label { display: block; font-size: 12px; color: var(--тусклый); margin: 0 0 4px; }
+  input[type=text] {
+    width: 100%; padding: 8px 10px; background: var(--плашка);
+    border: 1px solid var(--рамка); border-radius: 6px; color: var(--текст);
+    font: inherit; margin-bottom: 14px;
+  }
+  input[type=text]:focus { outline: none; border-color: var(--акцент); }
+
+  .операция {
+    background: var(--плашка); border: 1px solid var(--рамка);
+    border-radius: 8px; padding: 12px 14px; margin-bottom: 8px;
+    display: flex; gap: 12px; align-items: center;
+  }
+  .операция.идёт { border-color: var(--акцент); }
+  .тело { flex: 1; min-width: 0; }
+  .заголовок { font-weight: 600; }
+  .описание { color: var(--тусклый); font-size: 13px; margin-top: 2px; }
+  .метки { margin-top: 6px; display: flex; gap: 6px; flex-wrap: wrap; }
+  .метка {
+    font-size: 11px; padding: 2px 7px; border-radius: 10px;
+    border: 1px solid var(--рамка); color: var(--тусклый);
+  }
+  .метка.безопасно { color: var(--хорошо); border-color: var(--хорошо); }
+  .метка.пишет    { color: var(--пишет); border-color: var(--пишет); }
+  .метка.сносит   { color: var(--сносит); border-color: var(--сносит); }
+  .сносит-лист { font-size: 11px; color: var(--сносит); margin-top: 4px; }
+
+  button {
+    padding: 7px 14px; background: var(--акцент); color: #0d1117;
+    border: none; border-radius: 6px; font: inherit; font-weight: 600;
+    cursor: pointer; white-space: nowrap;
+  }
+  button:disabled { background: var(--рамка); color: var(--тусклый); cursor: not-allowed; }
+  button.остан { background: var(--плохо); color: #fff; }
+
+  #журнал {
+    background: #0d0f13; border: 1px solid var(--рамка); border-radius: 8px;
+    padding: 12px; height: 460px; overflow-y: auto;
+    font: 12px/1.45 "Cascadia Mono", Consolas, monospace;
+    white-space: pre-wrap; word-break: break-word;
+  }
+  #журнал:empty::before { content: "Журнала пока нет. Выберите операцию слева."; color: var(--тусклый); }
+  #статус { margin: 10px 0 0; font-size: 13px; min-height: 20px; }
+  .верх { display: flex; justify-content: space-between; align-items: baseline; margin-bottom: 8px; }
+  .верх h2 { font-size: 14px; margin: 0; font-weight: 600; }
+  a.назад { color: var(--акцент); text-decoration: none; font-size: 13px; }
+</style>
+</head>
+<body>
+
+<h1>Операции над базой</h1>
+<p class="подсказка">
+  Те же операции, что и в командной строке, с тем же результатом и тем же кодом
+  возврата. Опасность подписана у каждой: <b>сносит</b> — данные придётся грузить
+  заново. Одновременно идёт одна операция: две пересборки снесли бы друг другу
+  таблицы.
+</p>
+
+<div class="строка">
+  <div class="колонка">
+
+    <label for="выгрузка">Каталог XML-выгрузки конфигурации</label>
+    <input type="text" id="выгрузка" placeholder="C:\...\Конфигурации\1С_Конфигурация_..." spellcheck="false">
+
+    <label for="платформа">Каталог платформы с .hbk</label>
+    <input type="text" id="платформа" placeholder="C:\Program Files (x86)\1cv8\8.3.27.2130\bin" spellcheck="false">
+
+    <label style="margin-top:-6px">
+      <input type="checkbox" id="обе"> взять и файлы <code>_root</code> — корпус вдвое больше
+    </label>
+    <label style="margin-top:2px">
+      <input type="checkbox" id="сила"> пересобирать принудительно, даже если база цела
+    </label>
+
+    <div id="список"></div>
+  </div>
+
+  <div class="колонка">
+    <div class="верх">
+      <h2 id="имя-журнала">Журнал</h2>
+      <a class="назад" href="/">к графу</a>
+    </div>
+    <div id="журнал"></div>
+    <p id="статус"></p>
+  </div>
+</div>
+
+<script>
+"use strict";
+
+const список = document.getElementById("список");
+const журнал = document.getElementById("журнал");
+const статус = document.getElementById("статус");
+const имяЖурнала = document.getElementById("имя-журнала");
+
+let таймер = null;   // опрос идёт, пока операция не закончилась
+let текущая = "";
+
+// сказать печатает одну строку состояния. Цвет зависит от смысла: успех,
+// отказ или предупреждение — иначе всё выглядит одинаково серым, а человек
+// не понимает, чем кончилось.
+function сказать(текст, вид) {
+  const цвета = {хорошо: "var(--хорошо)", плохо: "var(--плохо)", обычно: "var(--тусклый)"};
+  статус.textContent = текст;
+  статус.style.color = цвета[вид] || цвета.обычно;
+}
+
+async function запрос(адрес, опции) {
+  const ответ = await fetch(адрес, опции);
+  if (!ответ.ok) {
+    const текст = await ответ.text().catch(() => "");
+    throw new Error(текст.slice(0, 300) || ответ.statusText);
+  }
+  return ответ.json();
+}
+
+// нарисовать строит карточки операций.
+function нарисовать(операции, занято) {
+  список.innerHTML = "";
+  for (const о of операции) {
+    const карточка = document.createElement("div");
+    карточка.className = "операция";
+
+    const тело = document.createElement("div");
+    тело.className = "тело";
+    тело.innerHTML = `
+      <div class="заголовок"></div>
+      <div class="описание"></div>
+      <div class="метки">
+        <span class="метка"></span>
+        <span class="метка"></span>
+      </div>`;
+    тело.querySelector(".заголовок").textContent = о.title;
+    тело.querySelector(".описание").textContent = о.desc;
+    const [риск, сколько] = тело.querySelectorAll(".метка");
+    риск.classList.add(о.risk);
+    риск.textContent = о.risk;
+    сколько.textContent = о.about || "";
+
+    if (о.drops && о.drops.length) {
+      const списокСноса = document.createElement("div");
+      списокСноса.className = "сносит-лист";
+      списокСноса.textContent = "сносит: " + о.drops.join(", ");
+      тело.appendChild(списокСноса);
+    }
+
+    const кнопка = document.createElement("button");
+    кнопка.textContent = "Выполнить";
+    кнопка.disabled = Boolean(занято);
+    кнопка.onclick = () => запустить(о.name, кнопка);
+
+    карточка.append(тело, кнопка);
+    список.appendChild(карточка);
+  }
+}
+
+async function обновитьСписок() {
+  const данные = await запрос("/api/ops");
+  нарисовать(данные.ops, данные.busy);
+  if (данные.cfgKnown && !document.getElementById("выгрузка").value) {
+    document.getElementById("выгрузка").value = данные.cfgKnown;
+  }
+}
+
+async function запустить(имя, кнопка) {
+  кнопка.disabled = true;
+  сказать("запускаю…", "обычно");
+  try {
+    const ответ = await запрос("/api/ops/run", {
+      method: "POST",
+      headers: {"Content-Type": "application/json"},
+      body: JSON.stringify({
+        op: имя,
+        cfg: document.getElementById("выгрузка").value.trim(),
+        hbk: document.getElementById("платформа").value.trim(),
+        hbkAll: document.getElementById("обе").checked,
+        force: document.getElementById("сила").checked,
+      }),
+    });
+    if (!ответ.ok) {
+      сказать(ответ.error || "не запустилось", "плохо");
+      кнопка.disabled = false;
+      return;
+    }
+    текущая = ответ.id;
+    имяЖурнала.textContent = "Журнал: " + имя;
+    следить();
+  } catch (ошибка) {
+    сказать(ошибка.message, "плохо");
+    кнопка.disabled = false;
+  }
+}
+
+// следить опрашивает журнал, пока операция идёт. Прекращает сам: бесконечный
+// опрос после конца операции грузит сервер впустую и никому не нужен.
+function следить() {
+  if (таймер) clearTimeout(таймер);
+  опросить();
+  таймер = setTimeout(() => {
+    опросить().then(идёт => { if (!идёт) следить(); });
+  }, 1200);
+}
+
+async function опросить() {
+  try {
+    const данные = await запрос("/api/ops/log?id=" + encodeURIComponent(текущая));
+    if (данные.error && !данные.log) {
+      сказать(данные.error, "плохо");
+      return false;
+    }
+    журнал.textContent = (данные.log || []).join("\n");
+    журнал.scrollTop = журнал.scrollHeight;
+
+    if (!данные.running) {
+      сказать(итог(данные), данные.code === 0 ? "хорошо" : "плохо");
+      нарисовать((await запрос("/api/ops")).ops, false);
+      return false;
+    }
+    сказать("идёт, начало " + (данные.started || ""), "обычно");
+    return true;
+  } catch (ошибка) {
+    сказать(ошибка.message, "плохо");
+    return false;
+  }
+}
+
+// итог объясняет код возврата. Один код «ошибка» бесполезен: по нему не
+// отличить «ничего не чинилось» от «починилось, но не сходится».
+function итог(данные) {
+  const названия = {
+    0: "готово",
+    2: "не хватает данных для операции",
+    3: "база непригодна",
+    5: "счётчики не сошлись",
+    6: "база осталась непригодной",
+  };
+  const имя = названия[данные.code] || `код ${данные.code}`;
+  const время = данные.finished ? `, закончилась в ${данные.finished}` : "";
+  return данные.error ? `${имя}${время}: ${данные.error}` : `${имя}${время}`;
+}
+
+// остановка по кнопке: десять минут ожидания заведомо негодного результата
+// хуже, чем начать заново.
+async function остановить() {
+  if (!текущая) return;
+  await запрос("/api/ops/stop?id=" + encodeURIComponent(текущая), {method: "POST"});
+  сказать("остановлено по запросу", "обычно");
+}
+
+document.getElementById("журнал").addEventListener("dblclick", остановить);
+
+(async function начать() {
+  try {
+    const данные = await запрос("/api/ops");
+    нарисовать(данные.ops, данные.busy);
+    if (данные.cfgKnown) document.getElementById("выгрузка").value = данные.cfgKnown;
+    // Каталог платформы приходит не в этом ответе: он ищется при старте
+    // сервера и кладётся в поле один раз, чтобы человек не искал его руками.
+    if (данные.hbk) document.getElementById("платформа").value = данные.hbk;
+    if (данные.busy && данные.running) {
+      текущая = данные.running;
+      следить();
+    }
+  } catch (ошибка) {
+    сказать("сервер не отвечает: " + ошибка.message, "плохо");
+  }
+})();
+</script>
+</body>
+</html>

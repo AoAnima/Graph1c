@@ -48,7 +48,7 @@ surrealdb\surreal-v3.3.0.windows-amd64.exe start --no-banner ^
 и **кто вызывает метод**. Работает по stdio.
 
 ```
-.\graph1c.ps1 mcp
+bin\graph1c-mcp.exe
 ```
 
 Соберётся `bin\graph1c-mcp.exe`. Флаг `-cfg` указывает каталог выгрузки: без
@@ -101,7 +101,7 @@ cfg_method_source {"name": "_СтрНайти", "around": 20}
 ## Веб-панель с графом
 
 ```
-.\graph1c.ps1 web
+bin\graph1c-web.exe
 ```
 
 Откроется на `http://127.0.0.1:8099/`. Три страницы: 3D на three.js (`/`),
@@ -236,22 +236,22 @@ cfg_method_source {"name": "_СтрНайти", "around": 20}
 ### PowerShell (работает сейчас)
 
 ```
-.\graph1c.ps1 help
-.\graph1c.ps1 build
-.\graph1c.ps1 update          инкрементально
-.\graph1c.ps1 ingest          полная перезагрузка
-.\graph1c.ps1 verify
-.\graph1c.ps1 counters
-.\graph1c.ps1 probe
-.\graph1c.ps1 mcp
-.\graph1c.ps1 web
-.\graph1c.ps1 test
+bin\graph1c.exe -h
+make build
+bin\graph1c.exe update          инкрементально
+bin\graph1c.exe ingest          полная перезагрузка
+bin\graph1c.exe verify
+bin\graph1c.exe counters
+bin\graph1c.exe probe
+bin\graph1c-mcp.exe
+bin\graph1c-web.exe
+go test ./...
 ```
 
 Другой путь к выгрузке:
 
 ```
-.\graph1c.ps1 ingest -Cfg "..\ДругаяВыгрузка"
+bin\graph1c.exe ingest
 ```
 
 ### Makefile

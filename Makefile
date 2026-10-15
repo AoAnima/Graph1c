@@ -54,16 +54,27 @@ help:
 	@echo "  make web       запустить веб-панель на $(LISTEN)"
 	@echo "  make watch     следить за выгрузкой и разбирать её при изменениях"
 	@echo "  make watch-once  одна проверка и выход (для расписания)"
+	@echo "  make menu      список операций в терминале, без веб-панели"
 	@echo "  make apply     применить schema.surql"
 	@echo "  make test      прогнать тесты"
 	@echo "  make clean     убрать bin"
 	@echo ""
 	@echo "Переопределение пути: make update CFG=\"../ДругаяВыгрузка\""
+	@echo "Путь к выгрузке программы ищут сами; CFG нужен только для make."
 
 build:
+	@mkdir bin 2>nul
 	$(GO) build -o $(BIN) $(SRC)
 	$(GO) build -o $(MCP) $(MCPSRC)
 	$(GO) build -o $(WEB) $(WEBSRC)
+	$(GO) build -o $(WATCH) $(WATCHSRC)
+	$(GO) build -o $(RELEASE) $(RELEASESRC)
+
+# Меню программы: список операций с описанием и подтверждением сноса.
+# Нужно тогда, когда веб-панель не поднялась: база лежит, а починить её и есть
+# задача.
+menu: build
+	$(BIN) menu $(ПОДКЛЮЧЕНИЕ)
 
 # Инкрементальное обновление: переписываются только изменившиеся модули.
 update: build

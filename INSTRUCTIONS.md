@@ -29,7 +29,18 @@
 
 ## 1. Запуск
 
-Всё через `graph1c.ps1` (обычный PowerShell, make в системе нет).
+Программы запускаются напрямую, без обёртки. Путь к выгрузке, к платформе и к
+файлу главы они находят сами; вбивать руками нужно только тогда, когда каталог
+назван не по шаблону.
+
+Два входа, и они равноправны:
+
+| Вход | Когда | Что даёт |
+|---|---|---|
+| **веб-панель** `bin\graph1c-web.exe`, затем `http://127.0.0.1:8099/ops.html` | база отвечает | кнопки с описанием, живой журнал, код возврата |
+| **меню** `bin\graph1c.exe menu` | база не отвечает, а починить её и есть задача | тот же список в терминале, с подтверждением сноса |
+
+Список операций один и тот же — `internal/ops`. Разойтись они не могут.
 
 ```powershell
 cd C:\Users\Пользователь\Desktop\В работе\Graph1c
@@ -37,29 +48,30 @@ cd C:\Users\Пользователь\Desktop\В работе\Graph1c
 
 | Команда | Что делает | Когда |
 |---|---|---|
-| `.\graph1c.ps1 build` | собрать все три бинаря | после правки Go-кода |
-| `.\graph1c.ps1 apply` | применить `schema.surql` | после правки схемы |
-| `.\graph1c.ps1 ingest` | загрузить всё заново | первый раз, смена выгрузки |
-| `.\graph1c.ps1 update` | обновить по новой выгрузке | после выгрузки из 1С |
-| `.\graph1c.ps1 counters` | пересчитать производное | подозрение, что счётчики разошлись |
-| `.\graph1c.ps1 verify` | сверить счётчики с фактами | **после каждого** `update` |
-| `.\graph1c.ps1 probe` | что лежит в базе | когда что-то пустое |
-| `.\graph1c.ps1 health` | проверить пригодность базы, ничего не меняя | подозрение, что база пустая |
-| `.\graph1c.ps1 rebuild` | починить базу целиком и проверить результат | когда `verify` или `health` ругаются |
-| `.\graph1c.ps1 help-build` | собрать справку платформы прямо из `.hbk` | после смены версии платформы |
-| `.\graph1c.ps1 guide-load` | загрузить справочник главы «Работа с запросами» | при смене редакции документации |
-| `.\graph1c.ps1 queries-load` | пересобрать корпус запросов из выгрузки | **после каждой смены выгрузки, вместе с `update`** |
-| `.\graph1c.ps1 web` | веб-панель | смотреть граф |
-| `.\graph1c.ps1 test` | тесты | после правки кода |
-
----
+| `make build` | собрать все пять программ | после правки Go-кода |
+| `bin\graph1c.exe -h` | список команд | забыл что делать |
+| `bin\graph1c.exe apply` | применить `schema.surql` | после правки схемы |
+| `bin\graph1c.exe ingest` | загрузить всё заново | первый раз, смена выгрузки |
+| `bin\graph1c.exe update` | обновить по новой выгрузке | после выгрузки из 1С |
+| `bin\graph1c.exe counters` | пересчитать производное | подозрение, что счётчики разошлись |
+| `bin\graph1c.exe verify` | сверить счётчики с фактами | **после каждого** `update` |
+| `bin\graph1c.exe probe` | что лежит в базе | когда что-то пустое |
+| `bin\graph1c.exe health` | проверить пригодность базы, ничего не меняя | подозрение, что база пустая |
+| `bin\graph1c.exe rebuild` | починить базу целиком и проверить результат | когда `verify` или `health` ругаются |
+| `bin\graph1c.exe help-build` | собрать справку платформы прямо из `.hbk` | после смены версии платформы |
+| `bin\graph1c.exe guide-load` | загрузить справочник главы «Работа с запросами» | при смене редакции документации |
+| `bin\graph1c.exe queries-load` | пересобрать корпус запросов из выгрузки | **после каждой смены выгрузки, вместе с `update`** |
+| `bin\graph1c-web.exe` | веб-панель | смотреть граф и выполнять операции |
+| `bin\graph1c-watch.exe` | слежение за выгрузкой | когда выгрузка меняется сама |
+| `bin\graph1c-release.exe` | собрать релиз-пакет | для другой машины |
+| `go test ./...` | тесты | после правки кода |
 
 ## 2. Первая загрузка и полная пересборка
 
 ```powershell
-.\graph1c.ps1 apply
-.\graph1c.ps1 ingest
-.\graph1c.ps1 verify
+bin\graph1c.exe apply
+bin\graph1c.exe ingest
+bin\graph1c.exe verify
 ```
 
 `apply` сносит таблицы и накатывает схему — после него база пуста.
@@ -99,7 +111,7 @@ surrealdb\surreal-v3.3.0.windows-amd64.exe start --no-banner ^
 успешная операция.
 
 ```powershell
-.\graph1c.ps1 update -Cfg "..\1С_Конфигурация_УТ10Монарх13-10-2026"
+bin\graph1c.exe update
 ```
 
 Признак, что путь указывает не туда: в выводе `объектов метаданных` и
@@ -135,7 +147,7 @@ surrealdb\surreal-v3.3.0.windows-amd64.exe start --no-banner ^
 
 ```powershell
 Get-Process graph1c-web | Stop-Process -Force
-.\graph1c.ps1 web -Cfg "..\1С_Конфигурация_УТ10Монарх13-10-2026"
+bin\graph1c-web.exe
 ```
 
 А в `~/.config/opencode/opencode.json` у `graph1c.command` последним элементом
@@ -148,14 +160,14 @@ Get-Process graph1c-web | Stop-Process -Force
 ### Шаг 2. Обновить и сверить
 
 ```powershell
-.\graph1c.ps1 update
-.\graph1c.ps1 verify
+bin\graph1c.exe update
+bin\graph1c.exe verify
 ```
 
 ### Шаг 2б. Пересобрать корпус запросов
 
 ```powershell
-.\graph1c.ps1 queries-load
+bin\graph1c.exe queries-load
 ```
 
 **Без этого шага корпус примеров рассинхронизирован с базой.** `update`
@@ -178,7 +190,7 @@ Get-Process graph1c-web | Stop-Process -Force
 ### Шаг 2в. Справочник главы — после каждого `apply`
 
 ```powershell
-.\graph1c.ps1 guide-load
+bin\graph1c.exe guide-load
 ```
 
 **`apply` стирает справочник вместе с данными.** `DEFINE TABLE OVERWRITE`
@@ -192,9 +204,9 @@ Get-Process graph1c-web | Stop-Process -Force
 Порядок после правки `schema.surql`:
 
 ```powershell
-.\graph1c.ps1 apply
-.\graph1c.ps1 guide-load
-.\graph1c.ps1 queries-load
+bin\graph1c.exe apply
+bin\graph1c.exe guide-load
+bin\graph1c.exe queries-load
 ```
 
 Сам файл главы при этом не менялся: справочник зависит от редакции
@@ -252,13 +264,13 @@ Get-Process graph1c-web | Stop-Process -Force
 
 Перезапускать ничего не нужно. MCP-сервер и веб-панель читают базу на каждый
 запрос, новая выгрузка видна сразу. Перезапуск нужен только если ты правил
-Go-код: `.\graph1c.ps1 build`.
+Go-код: `make build`.
 ---
 
 ## 4. Проверка
 
 ```powershell
-.\graph1c.ps1 verify
+bin\graph1c.exe verify
 ```
 
 Семь сверок. Каждая сравнивает две величины, полученные **разными путями**:
