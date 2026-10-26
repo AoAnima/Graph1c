@@ -144,17 +144,35 @@ func (г *Граф) Инструменты() []*mcp.Tool {
 		{
 			Name:  "cfg_method_source",
 			Title: "Исходный текст метода",
-			Description: "Возвращает фрагмент модуля с объявлением метода и несколько " +
-				"строк вокруг. Нужен, чтобы прочитать тело, а не только карточку.",
+			Description: "Возвращает тело метода. Сначала ищет в базе (поле body, " +
+				"заполняется при ingest). Если нет — читает файл с диска. " +
+				"Нужен, чтобы прочитать код метода.",
 			InputSchema: &mcp.Schema{
 				Type: "object",
 				Properties: map[string]*mcp.Prop{
 					"name":   {Type: "string", Description: "Имя метода"},
-					"around": {Type: "integer", Description: "Сколько строк вокруг показать", Default: 40, Minimum: f(0), Maximum: f(400)},
+					"around": {Type: "integer", Description: "Сколько строк вокруг показать (только при чтении с диска)", Default: 40, Minimum: f(0), Maximum: f(400)},
 				},
 				Required: []string{"name"},
 			},
 			Handler: г.cfgMethodSource,
+		},
+		{
+			Name:  "cfg_method_search",
+			Title: "Поиск по телам методов",
+			Description: "Полнотекстовый поиск по телам методов (поле body). " +
+				"Ищет по словам в коде методов. Возвращает имя метода, модуль и " +
+				"фрагмент с совпадением. Нужен для поиска методов по логике, " +
+				"а не по имени.",
+			InputSchema: &mcp.Schema{
+				Type: "object",
+				Properties: map[string]*mcp.Prop{
+					"q":     {Type: "string", Description: "Слово или фраза для поиска в коде методов"},
+					"limit": {Type: "integer", Description: "Сколько методов вернуть", Default: 20, Minimum: f(1), Maximum: f(100)},
+				},
+				Required: []string{"q"},
+			},
+			Handler: г.cfgMethodSearch,
 		},
 		{
 			Name:  "cfg_method_usage",
@@ -1070,26 +1088,83 @@ func (г *Граф) cfgHelp(ctx context.Context, args map[string]any) (*mcp.Tool
 	), nil
 }
 
-// cfgMethodSource достаёт текст модуля вокруг объявления метода.
+// cfgMethodSearch ищет методы по полнотексту тела.
+func (г *Граф) cfgMethodSearch(ctx context.Context, args map[string]any) (*mcp.ToolResult, error) {
+	q, err := mcp.Args(args).String("q", "")
+	if err != nil || q == "" {
+		return mcp.ErrorResult("q обязателен: слово для поиска в коде методов"), nil
+	}
+	limit, _ := mcp.Args(args).Int("limit", 20, 1, 100)
+
+	условие := fmt.Sprintf(
+		"SELECT name, body FROM cfg_method WHERE body @@ %s LIMIT %d", кавычка(q), limit)
+
+	ответы, err := г.к.Выполнить(условие)
+	if err != nil {
+		// Fallback: если полнотекстовый поиск не работает, используем CONTAINS
+		условие = fmt.Sprintf(
+			"SELECT name, body FROM cfg_method WHERE body CONTAINS %s LIMIT %d", кавычка(q), limit)
+		ответы, err = г.к.Выполнить(условие)
+		if err != nil {
+			return mcp.ErrorResult("запрос не выполнен: %v", err), nil
+		}
+	}
+
+	var методы []struct {
+		Name string `json:"name"`
+		Body string `json:"body"`
+	}
+	if len(ответы) > 0 {
+		_ = json.Unmarshal(ответы[0].Result, &методы)
+	}
+	if len(методы) == 0 {
+		return mcp.TextResult(fmt.Sprintf("Методов, содержащих %q, не найдено.", q)), nil
+	}
+
+	var куски []string
+	for _, м := range методы {
+		фрагмент := м.Body
+		if len(фрагмент) > 300 {
+			фрагмент = фрагмент[:300] + "..."
+		}
+		куски = append(куски, fmt.Sprintf("### %s\n%s", м.Name, фрагмент))
+	}
+	return mcp.TextResult(strings.Join(куски, "\n\n")), nil
+}
+
+// cfgMethodSource достаёт текст метода.
 //
-// Текста модулей в базе нет: cfg_module хранит только путь, имя, вид и хеш.
-// Поэтому файл читается с диска по пути из базы. Без каталога выгрузки,
-// переданного при запуске сервера, инструмент честно отказывает, а не
-// возвращает пустоту.
+// Сначала ищет тело в базе (поле body в cfg_method, заполняется при ingest).
+// Если тело есть — возвращает его без обращения к файловой системе.
+// Если нет (база старая или метод не загружен) — читает файл с диска.
 func (г *Граф) cfgMethodSource(ctx context.Context, args map[string]any) (*mcp.ToolResult, error) {
 	name, err := mcp.Args(args).String("name", "")
 	if err != nil || name == "" {
 		return mcp.ErrorResult("name обязателен: имя метода"), nil
 	}
+
+	// Попытка 1: тело из базы.
+	куда := запись("cfg_method", name)
+	ответы, err := г.к.Выполнить(fmt.Sprintf(
+		"SELECT body FROM cfg_method WHERE id = %s", куда))
+	if err == nil && len(ответы) > 0 {
+		var строки []struct {
+			Body string `json:"body"`
+		}
+		if json.Unmarshal(ответы[0].Result, &строки) == nil && len(строки) > 0 && строки[0].Body != "" {
+			return mcp.TextResult(fmt.Sprintf("### %s\n\n%s", name, строки[0].Body)), nil
+		}
+	}
+
+	// Попытка 2: чтение с диска (старый путь).
 	if г.корень == "" {
 		return mcp.ErrorResult(
-			"сервер запущен без каталога выгрузки, читать исходники нечем; " +
-				"перезапустите его с -cfg <каталог выгрузки>"), nil
+			"Тело метода %s не найдено в базе, а сервер запущен без каталога " +
+				"выгрузки. Перезапустите с -cfg <каталог> или перезагрузите базу (ingest).", name), nil
 	}
 	around, _ := mcp.Args(args).Int("around", 40, 0, 400)
 
-	куда := запись("cfg_method", name)
-	ответы, err := г.к.Выполнить(fmt.Sprintf(
+	ответы2, err := г.к.Выполнить(fmt.Sprintf(
 		"SELECT module, line FROM cfg_declaration WHERE method = %s ORDER BY module, line", куда))
 	if err != nil {
 		return mcp.ErrorResult("запрос не выполнен: %v", err), nil
@@ -1098,8 +1173,8 @@ func (г *Граф) cfgMethodSource(ctx context.Context, args map[string]any) (*
 		Module string `json:"module"`
 		Line   int    `json:"line"`
 	}
-	if len(ответы) > 0 {
-		_ = json.Unmarshal(ответы[0].Result, &места)
+	if len(ответы2) > 0 {
+		_ = json.Unmarshal(ответы2[0].Result, &места)
 	}
 	if len(места) == 0 {
 		return mcp.TextResult(fmt.Sprintf(

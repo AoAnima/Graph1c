@@ -73,8 +73,11 @@ DEFINE FIELD OVERWRITE builtin    ON cfg_method TYPE bool   DEFAULT false;
 DEFINE FIELD OVERWRITE calls      ON cfg_method TYPE int    DEFAULT 0;
 DEFINE FIELD OVERWRITE declared   ON cfg_method TYPE int    DEFAULT 0;
 DEFINE FIELD OVERWRITE help       ON cfg_method TYPE option<record<help_doc>> DEFAULT NONE;
+DEFINE FIELD OVERWRITE body       ON cfg_method TYPE string DEFAULT '';
 DEFINE INDEX OVERWRITE cfg_method_name ON cfg_method FIELDS name UNIQUE;
 DEFINE INDEX OVERWRITE cfg_method_help ON cfg_method FIELDS help;
+DEFINE INDEX OVERWRITE cfg_method_body_fts ON cfg_method FIELDS body
+    FULLTEXT ANALYZER graph1c_ru BM25 HIGHLIGHTS;
 
 DEFINE TABLE OVERWRITE cfg_declaration SCHEMAFULL;
 DEFINE FIELD OVERWRITE method ON cfg_declaration TYPE record<cfg_method>;

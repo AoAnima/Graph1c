@@ -111,8 +111,11 @@ DEFINE FIELD OVERWRITE builtin    ON cfg_method TYPE bool   DEFAULT false;
 DEFINE FIELD OVERWRITE calls      ON cfg_method TYPE int    DEFAULT 0;    -- мест вызова во всей конфигурации
 DEFINE FIELD OVERWRITE declared   ON cfg_method TYPE int    DEFAULT 0;    -- объявлений в конфигурации
 DEFINE FIELD OVERWRITE help       ON cfg_method TYPE option<record<help_doc>> DEFAULT NONE; -- описание в справке
+DEFINE FIELD OVERWRITE body       ON cfg_method TYPE string DEFAULT '';  -- тело метода (из очищенного BSL)
 DEFINE INDEX OVERWRITE cfg_method_name ON cfg_method FIELDS name UNIQUE;
 DEFINE INDEX OVERWRITE cfg_method_help ON cfg_method FIELDS help;
+DEFINE INDEX OVERWRITE cfg_method_body_fts ON cfg_method FIELDS body
+    FULLTEXT ANALYZER graph1c_ru BM25 HIGHLIGHTS;
 
 -- Где объявлен метод: по строке на объявление. Отдельно от узла, потому что
 -- одноимённый метод может быть объявлен в нескольких модулях, и карточка
