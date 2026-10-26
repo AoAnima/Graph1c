@@ -447,7 +447,7 @@ func загрузитьИспользование(к *store.Клиент, ито
 	var вызовы []место
 	if err := к.Значение(
 		"SELECT module.path AS p, out.name AS n, count() AS k FROM cfg_call "+
-			"WHERE NOT string::contains(full, '.') GROUP BY p, n",
+			"WHERE !string::contains(full, '.') GROUP BY p, n",
 		&вызовы); err != nil {
 		return fmt.Errorf("чтение вызовов для связей: %w", err)
 	}
@@ -594,6 +594,30 @@ func загрузитьСостав(к *store.Клиент, конфиг *cfgdum
 					кавычка(ч.Type), кавычка(ч.Comment)))
 			}
 		}
+		// Движения по регистрам: kind = "Движение", name = имя регистра
+		for _, рег := range о.RegisterRecords {
+			if рег == "" {
+				continue
+			}
+			ид := ключОбъекта + "|Движение|" + рег
+			строки = append(строки, fmt.Sprintf("(%s, %s, %s, %s, %s, %s, %s)",
+				recordID("cfg_member", ид), записьОбъекта,
+				кавычка("Движение"), кавычка(рег), кавычка(""), кавычка(""), кавычка("")))
+		}
+		// Реквизиты табличных частей: kind = "РеквизитТЧ", name = "ТЧ.Реквизит"
+		for имяТЧ, реквизиты := range о.TablePartAttributes {
+			for _, ч := range реквизиты {
+				if ч.Name == "" {
+					continue
+				}
+				имяПоля := имяТЧ + "." + ч.Name
+				ид := ключОбъекта + "|РеквизитТЧ|" + имяПоля
+				строки = append(строки, fmt.Sprintf("(%s, %s, %s, %s, %s, %s, %s)",
+					recordID("cfg_member", ид), записьОбъекта,
+					кавычка("РеквизитТЧ"), кавычка(имяПоля), кавычка(ч.Syn),
+					кавычка(ч.Type), кавычка(ч.Comment)))
+			}
+		}
 	}
 
 	// Состав переписывается целиком, как и связи ниже. Запись с детерминированным
@@ -724,6 +748,20 @@ func загрузитьОбъекты(к *store.Клиент, конфиг *cfgd
 	}
 	if err := вставитьРёбра(к, "cfg_ref", ребра, размерПачки); err != nil {
 		return fmt.Errorf("связи: %w", err)
+	}
+	// Движения по регистрам: документ → регистр (via = "Движение").
+	// Связь по метаданным, а не по коду — дополняет cfg_ref.
+	for _, о := range конфиг.Objects {
+		владелец := recordID("cfg_object", о.Kind+"."+о.Name)
+		for _, рег := range о.RegisterRecords {
+			цельКлюч := рег // "AccumulationRegister.ЗаказыНаРаскрой"
+			if _, есть := естьОбъект[цельКлюч]; !есть {
+				continue
+			}
+			ребра = append(ребра, fmt.Sprintf("(%s, %s, %s, %s)",
+				владелец, recordID("cfg_object", цельКлюч),
+				кавычка("Движение"), кавычка("")))
+		}
 	}
 	итог.Связей = len(ребра)
 	журнал("связей cfg_ref: %d, простых типов: %d, потерянных ссылок: %d",
@@ -905,7 +943,7 @@ func загрузитьКод(к *store.Клиент, модули []Модул�
 			кавычка(телоПоИмени[имя])))
 	}
 	if err := вставитьПачками(к, "cfg_method",
-		[]string{"id", "name", "kind", "builtin", "declared", "body"}, узлы, размерПачки); err != nil {
+		[]string{"id", "name", "kind", "builtin", "declared", "body"}, узлы, 50); err != nil {
 		return fmt.Errorf("узлы методов: %w", err)
 	}
 	итог.Методов = len(узлы)

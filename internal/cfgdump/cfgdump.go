@@ -59,6 +59,12 @@ type Object struct {
 	EnumValues []Member `json:"enum_values,omitempty"`
 	Forms      []Member `json:"forms,omitempty"`
 
+	// RegisterRecords — регистры, по которым документ проводит движения.
+	RegisterRecords []string `json:"register_records,omitempty"`
+	// TablePartAttributes — реквизиты табличных частей: ключ — имя ТЧ,
+	// значение — список реквизитов.
+	TablePartAttributes map[string][]Member `json:"table_part_attributes,omitempty"`
+
 	// Body — читаемая сводка для полнотекстового поиска.
 	Body string `json:"body"`
 }
@@ -337,15 +343,16 @@ func разобратьОбъект(file string, вид видОбъекта) (*
 	}
 
 	o := &Object{
-		Kind:       вид.Русский,
-		Name:       props.текст("Name"),
-		Syn:        props.синоним(),
-		Path:       filepath.ToSlash(filepath.Join(вид.Каталог, filepath.Base(file))),
-		Comment:    props.текст("Comment"),
-		Dimensions: []Member{},
-		Resources:  []Member{},
-		Attributes: []Member{},
-		TableParts: []Member{},
+		Kind:                вид.Русский,
+		Name:                props.текст("Name"),
+		Syn:                 props.синоним(),
+		Path:                filepath.ToSlash(filepath.Join(вид.Каталог, filepath.Base(file))),
+		Comment:             props.текст("Comment"),
+		Dimensions:          []Member{},
+		Resources:           []Member{},
+		Attributes:          []Member{},
+		TableParts:          []Member{},
+		TablePartAttributes: make(map[string][]Member),
 	}
 	if o.Name == "" {
 		o.Name = strings.TrimSuffix(filepath.Base(file), filepath.Ext(file))
@@ -369,7 +376,24 @@ func разобратьОбъект(file string, вид видОбъекта) (*
 			case "Attribute":
 				o.Attributes = append(o.Attributes, член(c))
 			case "TabularSection":
-				o.TableParts = append(o.TableParts, член(c))
+				tp := член(c)
+				o.TableParts = append(o.TableParts, tp)
+				// Парсим реквизиты внутри ТЧ
+				tsProps := c.потомок("Properties")
+				if tsProps != nil {
+					// Реквизиты ТЧ лежат в ChildObjects внутри TabularSection
+					if tsChildren := c.потомок("ChildObjects"); tsChildren != nil {
+						var attrs []Member
+						for _, attr := range tsChildren.Дети {
+							if attr.Имя == "Attribute" {
+								attrs = append(attrs, член(attr))
+							}
+						}
+						if len(attrs) > 0 {
+							o.TablePartAttributes[tp.Name] = attrs
+						}
+					}
+				}
 			case "EnumValue":
 				o.EnumValues = append(o.EnumValues, член(c))
 			case "Form":
@@ -382,6 +406,16 @@ func разобратьОбъект(file string, вид видОбъекта) (*
 						Type: видФормы(file, имя),
 					})
 				}
+			}
+		}
+	}
+
+	// RegisterRecords — регистры, по которым документ проводит движения.
+	// Лежат в Properties/RegisterRecords/xr:Item
+	if rr := props.потомок("RegisterRecords"); rr != nil {
+		for _, item := range rr.Дети {
+			if имя := strings.TrimSpace(item.Текст); имя != "" {
+				o.RegisterRecords = append(o.RegisterRecords, имя)
 			}
 		}
 	}
