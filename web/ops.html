@@ -124,6 +124,38 @@
     </div>
     <div id="журнал"></div>
     <p id="статус"></p>
+
+    <div class="панель" style="margin-top:14px">
+      <h2>Обновить из 1С (сервер)</h2>
+      <div style="display:grid;grid-template-columns:1fr 1fr;gap:8px">
+        <div><label for="c1_server">Сервер 1С</label><input type="text" id="c1_server" placeholder="srv01" spellcheck="false"></div>
+        <div><label for="c1_ref">База 1С</label><input type="text" id="c1_ref" placeholder="MyBase" spellcheck="false"></div>
+        <div><label for="c1_user">Пользователь</label><input type="text" id="c1_user" placeholder="Admin" spellcheck="false"></div>
+        <div><label for="c1_password">Пароль (не сохраняется)</label><input type="password" id="c1_password" placeholder="пароль" spellcheck="false"></div>
+      </div>
+      <label for="c1_v8path">Путь к 1cv8.exe / bin (опционально)</label>
+      <input type="text" id="c1_v8path" placeholder="C:\Program Files\1cv8\...\bin\1cv8.exe" spellcheck="false">
+      <label for="c1_dumpdir">Каталог выгрузки XML</label>
+      <input type="text" id="c1_dumpdir" placeholder="data/dump/MyBase" spellcheck="false">
+      <div style="display:grid;grid-template-columns:1fr 1fr;gap:8px">
+        <div>
+          <label for="c1_dumpmode">Режим выгрузки</label>
+          <select id="c1_dumpmode">
+            <option value="Changes">Changes (быстрее)</option>
+            <option value="Full">Full (полная)</option>
+          </select>
+        </div>
+        <div>
+          <label for="c1_updatemode">После выгрузки</label>
+          <select id="c1_updatemode">
+            <option value="update">update (обычно)</option>
+            <option value="rebuild">rebuild (полный)</option>
+          </select>
+        </div>
+      </div>
+      <p class="заметка" style="margin:8px 0 10px">Пароль используется только для этого запуска и не сохраняется в settings.json. При ошибке 1cv8 (в т.ч. база/конфигуратор заняты) причина будет показана в журнале.</p>
+      <button id="кнопка1С" onclick="запуститьСинхронизацию1С()">Выгрузить и обновить граф</button>
+    </div>
   </div>
 </div>
 
@@ -269,6 +301,21 @@ async function обновитьСписок() {
     }
     if (данные.hbk && !document.getElementById("платформа").value) {
       document.getElementById("платформа").value = данные.hbk;
+    }
+    if (данные.onec) {
+      const карта = [
+        ["c1_server", данные.onec.server],
+        ["c1_ref", данные.onec.ref],
+        ["c1_user", данные.onec.user],
+        ["c1_v8path", данные.onec.v8path],
+        ["c1_dumpdir", данные.onec.dumpDir],
+      ];
+      for (const [id, значение] of карта) {
+        const поле = document.getElementById(id);
+        if (поле && !поле.value && значение) поле.value = значение;
+      }
+      if (данные.onec.dumpMode) document.getElementById("c1_dumpmode").value = данные.onec.dumpMode;
+      if (данные.onec.updateMode) document.getElementById("c1_updatemode").value = данные.onec.updateMode;
     }
     return данные;
   } catch (ошибка) {

@@ -6,10 +6,18 @@ import (
 	"path/filepath"
 )
 
-// НастройкиПанели хранит пути, которые удобно помнить между запусками runner.
+// НастройкиПанели хранит пути и параметры подключения 1С, которые удобно помнить между запусками runner.
+// Пароль 1С намеренно не хранится.
 type НастройкиПанели struct {
-	ПутьВыгрузки  string `json:"cfg"`
-	ПутьПлатформы string `json:"hbk"`
+	ПутьВыгрузки      string `json:"cfg"`
+	ПутьПлатформыHBK  string `json:"hbk"`
+	Сервер1С          string `json:"server,omitempty"`
+	База1С            string `json:"ref,omitempty"`
+	Пользователь1С    string `json:"user,omitempty"`
+	ПутьКПлатформе1С  string `json:"v8path,omitempty"`
+	КаталогВыгрузки1С string `json:"dumpDir,omitempty"`
+	РежимВыгрузки1С   string `json:"dumpMode,omitempty"`
+	РежимОбновления1С string `json:"updateMode,omitempty"`
 }
 
 // ПутьНастроекРядомСБинарём возвращает путь к JSON-файлу настроек рядом с исполняемым файлом.
