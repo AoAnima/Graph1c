@@ -1,5 +1,8 @@
 # Graph1c
 
+> **v2 (graph1c-runner):** используйте `bin/graph1c-runner.exe` — один бинарь для SurrealDB bootstrap + web-панели + MCP stdio + CLI (`serve/mcp/ingest/update/rebuild/verify/...`). Старые `graph1c.exe/graph1c-web.exe/graph1c-mcp.exe` и `1-база/2-развернуть/3-запуск.cmd` удалены.
+
+
 Граф объектов конфигурации 1С в SurrealDB: объекты метаданных, связи между ними
 и код их модулей.
 
