@@ -43,11 +43,24 @@ import (
 )
 
 func main() {
-	if len(os.Args) < 2 {
-		usage()
-		os.Exit(2)
+	команда := "serve"
+	аргументы := os.Args[1:]
+	if len(os.Args) >= 2 && !strings.HasPrefix(os.Args[1], "-") {
+		команда = os.Args[1]
+		аргументы = os.Args[2:]
+	} else if len(os.Args) >= 2 {
+		// запуск без подкоманды, но с флагами: graph1c-runner -cfg ...
+		аргументы = os.Args[1:]
 	}
-	команда := os.Args[1]
+	switch команда {
+	case "serve":
+		запуститьServe(аргументы)
+		return
+	case "mcp":
+		запуститьMCP(аргументы)
+		return
+	}
+	// CLI-команды (ingest/update/rebuild/...)
 	флаги := flag.NewFlagSet(команда, flag.ExitOnError)
 
 	адрес := флаги.String("addr", "127.0.0.1:8000", "адрес SurrealDB")
@@ -61,7 +74,7 @@ func main() {
 	архивыСправки := флаги.String("hbk", "", "каталог или файлы .hbk со справкой платформы")
 	обеЛокали := флаги.Bool("hbk-all", false, "взять и _root файлы: корпус вдвое больше при том же поиске")
 	сила := флаги.Bool("force", false, "пересобирать, даже если база цела")
-	_ = флаги.Parse(os.Args[2:])
+	_ = флаги.Parse(аргументы)
 
 	журнал := func(формат string, аргументы ...any) {
 		fmt.Printf(time.Now().Format("15:04:05")+" "+формат+"\n", аргументы...)
