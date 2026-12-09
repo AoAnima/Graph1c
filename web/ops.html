@@ -327,28 +327,46 @@ async function обновитьСписок() {
   }
 }
 
+function телоЗапросаОперации(имя) {
+  return {
+    op: имя,
+    cfg: document.getElementById("выгрузка").value.trim(),
+    hbk: document.getElementById("платформа").value.trim(),
+    hbkAll: document.getElementById("обе").checked,
+    force: document.getElementById("сила").checked,
+    server: document.getElementById("c1_server").value.trim(),
+    ref: document.getElementById("c1_ref").value.trim(),
+    user1c: document.getElementById("c1_user").value.trim(),
+    password1c: document.getElementById("c1_password").value,
+    v8path: document.getElementById("c1_v8path").value.trim(),
+    dumpDir: document.getElementById("c1_dumpdir").value.trim(),
+    dumpMode: document.getElementById("c1_dumpmode").value,
+    updateMode: document.getElementById("c1_updatemode").value,
+  };
+}
+
 async function запустить(имя, кнопка) {
+  // Пересоздание базы без подтверждения слишком рискованно: это снесёт данные.
+  // У кнопки нет «отменить» после запуска, поэтому спрашиваем до запроса.
   if (имя === "recreate-db") {
-    const ок = window.confirm("Пересоздать базу graph1c?\n\nБудет удалена текущая БД графа (с backup каталога данных в жёстком режиме), затем заново применится схема и загрузятся данные из выгрузки.\n\nПродолжить?");
-    if (!ок) return;
+    const да = window.confirm("Пересоздать базу graph1c?\n\nБудет удалена текущая БД (с backup каталога данных в папке рядом), затем будет применена схема и загружена выгрузка из каталога.\n\nПродолжить?");
+    if (!да) {
+      return;
+    }
+  } else {
+    const да = window.confirm("Запуск '" + имя + "' внесёт изменения или нагрузит БД работой. Продолжить?");
+    if (!да) {
+      return;
+    }
   }
-  if (имя === "ingest" || имя === "rebuild") {
-    const ок = window.confirm("Операция '" + имя + "' снесёт данные графа и загрузит их заново. Продолжить?");
-    if (!ок) return;
-  }
+
   кнопка.disabled = true;
   сказать("запускаю…", "обычно");
   try {
     const ответ = await запрос("/api/ops/run", {
       method: "POST",
       headers: {"Content-Type": "application/json"},
-      body: JSON.stringify({
-        op: имя,
-        cfg: document.getElementById("выгрузка").value.trim(),
-        hbk: document.getElementById("платформа").value.trim(),
-        hbkAll: document.getElementById("обе").checked,
-        force: document.getElementById("сила").checked,
-      }),
+      body: JSON.stringify(телоЗапросаОперации(имя)),
     });
     if (!ответ.ok) {
       const текстОшибки = ответ.error || "не запустилось";
@@ -369,6 +387,23 @@ async function запустить(имя, кнопка) {
     alert(текстОшибки);
     кнопка.disabled = false;
   }
+}
+
+async function запуститьСинхронизацию1С() {
+  const сервер = document.getElementById("c1_server").value.trim();
+  const база = document.getElementById("c1_ref").value.trim();
+  if (!сервер || !база) {
+    const текст = "Укажите сервер 1С и имя базы.";
+    сказать(текст, "плохо");
+    alert(текст);
+    if (!сервер) document.getElementById("c1_server").focus();
+    else document.getElementById("c1_ref").focus();
+    return;
+  }
+  const да = window.confirm("Запустить выгрузку конфигурации из 1С и обновление графа?\n\nСервер: " + сервер + "\nБаза: " + база);
+  if (!да) return;
+  const кнопка = document.getElementById("кнопка1С");
+  await запустить("sync-from-1c", кнопка);
 }
 
 // следить опрашивает журнал, пока операция идёт. Прекращает сам: бесконечный
