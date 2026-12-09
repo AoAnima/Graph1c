@@ -313,10 +313,13 @@ async function запустить(имя, кнопка) {
 // опрос после конца операции грузит сервер впустую и никому не нужен.
 function следить() {
   if (таймер) clearTimeout(таймер);
-  опросить();
-  таймер = setTimeout(() => {
-    опросить().then(идёт => { if (!идёт) следить(); });
-  }, 1200);
+  const тик = async () => {
+    const идёт = await опросить();
+    if (идёт) {
+      таймер = setTimeout(тик, 1200);
+    }
+  };
+  тик();
 }
 
 async function опросить() {
@@ -373,7 +376,13 @@ document.getElementById("журнал").addEventListener("dblclick", остан�
   const данные = await обновитьСписок();
   if (данные && данные.busy && данные.running) {
     текущая = данные.running;
+    имяЖурнала.textContent = "Журнал: " + ((данные.runningTask && данные.runningTask.op) || "");
     следить();
+  } else if (данные && данные.runningTask) {
+    текущая = данные.runningTask.id;
+    имяЖурнала.textContent = "Журнал: " + (данные.runningTask.op || "");
+    журнал.textContent = (данные.runningTask.log || []).join("\n");
+    сказать(итог(данные.runningTask), данные.runningTask.code === 0 ? "хорошо" : "плохо");
   } else if (!данные) {
     сказать("сервер не отвечает", "плохо");
   }
