@@ -22,6 +22,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"net/http"
 	"sync"
 )
 
@@ -234,26 +235,43 @@ func bytesTrim(b []byte) []byte {
 	return b
 }
 
-func (s *Server) handle(ctx context.Context, line []byte) error {
-	var req request
-	if err := json.Unmarshal(line, &req); err != nil {
-		return s.write(response{
+// ОбработатьСообщение разбирает одно JSON-RPC сообщение MCP и возвращает готовый JSON-ответ.
+// Для уведомлений (нет id) ответ не требуется: возвращается nil, true, nil.
+func (s *Server) ОбработатьСообщение(ctx context.Context, сообщение []byte) ([]byte, bool, error) {
+	var запрос request
+	if err := json.Unmarshal(сообщение, &запрос); err != nil {
+		ответ := response{
 			JSONRPC: "2.0",
 			Error:   &responseError{Code: codeParseError, Message: "не разобран JSON: " + err.Error()},
-		})
+		}
+		данные, ошибкаМаршалинга := json.Marshal(ответ)
+		return данные, false, ошибкаМаршалинга
 	}
 	// Идентификатор может отсутствовать: это уведомление, ответа на него не
 	// требуется, и отправлять error в этом случае нельзя.
-	isNotification := len(req.ID) == 0
+	этоУведомление := len(запрос.ID) == 0
 
-	result, rerr := s.dispatch(ctx, req.Method, req.Params)
-	if isNotification {
+	результат, ошибкаОтвета := s.dispatch(ctx, запрос.Method, запрос.Params)
+	if этоУведомление {
+		return nil, true, nil
+	}
+	if ошибкаОтвета != nil {
+		данные, ошибкаМаршалинга := json.Marshal(response{JSONRPC: "2.0", ID: запрос.ID, Error: ошибкаОтвета})
+		return данные, false, ошибкаМаршалинга
+	}
+	данные, ошибкаМаршалинга := json.Marshal(response{JSONRPC: "2.0", ID: запрос.ID, Result: результат})
+	return данные, false, ошибкаМаршалинга
+}
+
+func (s *Server) handle(ctx context.Context, line []byte) error {
+	ответ, этоУведомление, ошибка := s.ОбработатьСообщение(ctx, line)
+	if ошибка != nil {
+		return ошибка
+	}
+	if этоУведомление || len(ответ) == 0 {
 		return nil
 	}
-	if rerr != nil {
-		return s.write(response{JSONRPC: "2.0", ID: req.ID, Error: rerr})
-	}
-	return s.write(response{JSONRPC: "2.0", ID: req.ID, Result: result})
+	return s.writeBytes(ответ)
 }
 
 func (s *Server) dispatch(ctx context.Context, method string, params json.RawMessage) (any, *responseError) {
@@ -443,21 +461,54 @@ func (s *Server) getPrompt(params json.RawMessage) (any, *responseError) {
 	return nil, &responseError{Code: codeInvalidParams, Message: "промпт не найден: " + p.Name}
 }
 
+// ОбработатьHTTP обслуживает MCP JSON-RPC по HTTP (минимальный транспорт POST).
+// Используется основным сервисом graph1c-runner для агентов по протоколу MCP.
+func (s *Server) ОбработатьHTTP(ctx context.Context) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Method != http.MethodPost {
+			w.Header().Set("Allow", http.MethodPost)
+			http.Error(w, "нужен POST", http.StatusMethodNotAllowed)
+			return
+		}
+		тело, ошибкаЧтения := io.ReadAll(io.LimitReader(r.Body, 4<<20))
+		if ошибкаЧтения != nil {
+			http.Error(w, "не удалось прочитать тело", http.StatusBadRequest)
+			return
+		}
+		ответ, этоУведомление, ошибка := s.ОбработатьСообщение(r.Context(), bytesTrim(тело))
+		if ошибка != nil {
+			http.Error(w, ошибка.Error(), http.StatusInternalServerError)
+			return
+		}
+		if этоУведомление || len(ответ) == 0 {
+			w.WriteHeader(http.StatusAccepted)
+			return
+		}
+		w.Header().Set("Content-Type", "application/json; charset=utf-8")
+		_, _ = w.Write(ответ)
+	})
+}
+
 // write отправляет одно сообщение. Сериализация и запись идут под замком:
 // сообщения могут отправляться из разных горутин.
 func (s *Server) write(r response) error {
+	данные, ошибка := json.Marshal(r)
+	if ошибка != nil {
+		return ошибка
+	}
+	return s.writeBytes(данные)
+}
+
+// writeBytes отправляет готовый JSON-ответ в stdio-поток.
+func (s *Server) writeBytes(данные []byte) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	if s.closed {
 		return nil
 	}
-	data, err := json.Marshal(r)
-	if err != nil {
-		return err
-	}
-	if _, err := s.out.Write(append(data, '\n')); err != nil {
+	if _, ошибка := s.out.Write(append(данные, '\n')); ошибка != nil {
 		s.closed = true
-		return err
+		return ошибка
 	}
 	if f, ok := s.out.(interface{ Flush() error }); ok {
 		return f.Flush()
