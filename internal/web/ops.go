@@ -22,12 +22,13 @@ import (
 	"strings"
 
 	"graph1c/internal/ops"
+	"graph1c/internal/rebuild"
 )
 
 // ручкиОпераций регистрирует раздел «Операции».
 func (п *Панель) ручкиОпераций(м *http.ServeMux) {
 	м.HandleFunc("/api/ops", func(w http.ResponseWriter, r *http.Request) {
-		отдать(w, map[string]any{
+		ответ := map[string]any{
 			"ops":      ops.Описать(),
 			"running":  п.руководитель.Последняя(),
 			"busy":     п.руководитель.Занято(),
@@ -36,7 +37,15 @@ func (п *Панель) ручкиОпераций(м *http.ServeMux) {
 			// один раз: человек не должен искать его руками, чтобы собрать
 			// справку. Пусто означает «платформа не установлена».
 			"hbk": п.каталогПлатформы,
-		})
+			"db":  п.состояниеБазы(),
+			"schema": п.состояниеСхемы(),
+		}
+		if id := п.руководитель.Последняя(); id != "" {
+			if задача, есть := п.руководитель.Задача(id); есть {
+				ответ["runningTask"] = задача
+			}
+		}
+		отдать(w, ответ)
 	})
 
 	м.HandleFunc("/api/ops/run", func(w http.ResponseWriter, r *http.Request) {
@@ -126,6 +135,65 @@ func (п *Панель) ручкиОпераций(м *http.ServeMux) {
 		}
 		отдать(w, map[string]any{"stopped": п.руководитель.Остановить(id)})
 	})
+}
+
+// состояниеБазы проверяет доступность SurrealDB для панели.
+func (п *Панель) состояниеБазы() map[string]any {
+	состояние := map[string]any{
+		"ok":   false,
+		"addr": п.адрес,
+		"ns":   п.пространство,
+		"db":   п.база,
+	}
+	if п.к == nil {
+		состояние["error"] = "клиент базы не инициализирован"
+		return состояние
+	}
+	if _, ошибка := п.к.Выполнить("RETURN 1;"); ошибка != nil {
+		состояние["error"] = ошибка.Error()
+		return состояние
+	}
+	состояние["ok"] = true
+	return состояние
+}
+
+// состояниеСхемы сравнивает эталонный SHA-256 schema.surql с хешем в cfg_meta.
+func (п *Панель) состояниеСхемы() map[string]any {
+	состояние := map[string]any{
+		"status": "unknown",
+	}
+	ожидаемый, ошибка := rebuild.ХешСхемы()
+	if ошибка != nil {
+		состояние["status"] = "schema_unavailable"
+		состояние["message"] = ошибка.Error()
+		return состояние
+	}
+	состояние["expected_hash"] = ожидаемый
+
+	хешБазы, применена, ошибка := rebuild.ПрочитатьХешСхемыИзБазы(п.к)
+	if ошибка != nil {
+		состояние["status"] = "db_unavailable"
+		состояние["message"] = ошибка.Error()
+		return состояние
+	}
+	if применена != "" {
+		состояние["applied_at"] = применена
+	}
+	if strings.TrimSpace(хешБазы) == "" {
+		состояние["status"] = "missing"
+		состояние["db_hash"] = ""
+		состояние["message"] = "в cfg_meta нет schema_hash — схема не отмечена (старая база или ещё не было ingest/rebuild)"
+		return состояние
+	}
+	состояние["db_hash"] = хешБазы
+	if хешБазы != ожидаемый {
+		состояние["status"] = "mismatch"
+		состояние["message"] = "хеш схемы в БД отличается от schema.surql текущего релиза — нужен ingest/rebuild"
+		return состояние
+	}
+	состояние["status"] = "ok"
+	состояние["message"] = "схема БД совпадает с schema.surql текущего релиза"
+	return состояние
 }
 
 // проверитьНастройки говорит, если для операции не хватает каталога.

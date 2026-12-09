@@ -496,7 +496,7 @@ func (п *Панель) Обработчик() http.Handler {
 	// Страницы: / — трёхмерная, /flat.html — плоская canvas 2D,
 	// /flat_dom.html — плоская DOM 2D, /ops.html — операции над базой.
 	for адрес, имя := range map[string]string{
-		"/":              "index.html",
+		"/":              "flat_dom.html",
 		"/index.html":    "index.html",
 		"/flat.html":     "flat.html",
 		"/flat_dom.html": "flat_dom.html",

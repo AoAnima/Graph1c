@@ -16,6 +16,17 @@
   }
   h1 { font-size: 20px; margin: 0 0 4px; font-weight: 600; }
   .подсказка { color: var(--тусклый); margin: 0 0 20px; max-width: 70ch; }
+
+  .состояние { display: grid; grid-template-columns: repeat(auto-fit, minmax(220px, 1fr)); gap: 10px; margin: 0 0 16px; }
+  .карточка { background: var(--плашка); border: 1px solid var(--рамка); border-radius: 8px; padding: 10px 12px; }
+  .карточка .название { font-size: 11px; color: var(--тусклый); text-transform: uppercase; letter-spacing: .4px; margin-bottom: 4px; }
+  .карточка .значение { font-size: 14px; }
+  .бейдж { display: inline-block; padding: 2px 8px; border-radius: 999px; font-size: 12px; border: 1px solid var(--рамка); }
+  .бейдж.ok { color: #b7f0d2; background: rgba(76,175,125,.12); border-color: rgba(76,175,125,.35); }
+  .бейдж.warn { color: #ffe0a6; background: rgba(224,168,95,.12); border-color: rgba(224,168,95,.35); }
+  .бейдж.bad { color: #ffb8b5; background: rgba(224,100,95,.12); border-color: rgba(224,100,95,.35); }
+  .бейдж.muted { color: var(--тусклый); background: rgba(139,147,163,.08); }
+  .мелко { color: var(--тусклый); font-size: 12px; margin-top: 4px; white-space: pre-wrap; }
   .строка { display: flex; gap: 16px; align-items: flex-start; flex-wrap: wrap; }
   .колонка { flex: 1 1 420px; min-width: 360px; }
 
@@ -69,13 +80,23 @@
 </head>
 <body>
 
-<h1>Операции над базой</h1>
+<div style="display:flex;gap:12px;align-items:center;flex-wrap:wrap;margin-bottom:4px">
+  <h1 style="margin:0">Операции над базой</h1>
+  <a class="кнопка" href="/" style="text-decoration:none;display:inline-block">← К графу</a>
+</div>
 <p class="подсказка">
   Те же операции, что и в командной строке, с тем же результатом и тем же кодом
   возврата. Опасность подписана у каждой: <b>сносит</b> — данные придётся грузить
   заново. Одновременно идёт одна операция: две пересборки снесли бы друг другу
   таблицы.
 </p>
+
+<div class="состояние" id="состояние">
+  <div class="карточка"><div class="название">Сервер панели</div><div class="значение" id="стСервер"><span class="бейдж muted">проверка…</span></div><div class="мелко" id="стСерверМелко"></div></div>
+  <div class="карточка"><div class="название">База SurrealDB</div><div class="значение" id="стБаза"><span class="бейдж muted">проверка…</span></div><div class="мелко" id="стБазаМелко"></div></div>
+  <div class="карточка"><div class="название">Схема</div><div class="значение" id="стСхема"><span class="бейдж muted">проверка…</span></div><div class="мелко" id="стСхемаМелко"></div></div>
+  <div class="карточка"><div class="название">Текущая операция</div><div class="значение" id="стОперация"><span class="бейдж muted">нет</span></div><div class="мелко" id="стОперацияМелко"></div></div>
+</div>
 
 <div class="строка">
   <div class="колонка">
@@ -135,6 +156,68 @@ async function запрос(адрес, опции) {
   return ответ.json();
 }
 
+function бейдж(класс, текст) {
+  return '<span class="бейдж ' + класс + '">' + текст + '</span>';
+}
+
+function рисоватьСостояние(данные) {
+  const сервер = document.getElementById("стСервер");
+  const серверМелко = document.getElementById("стСерверМелко");
+  const база = document.getElementById("стБаза");
+  const базаМелко = document.getElementById("стБазаМелко");
+  const схема = document.getElementById("стСхема");
+  const схемаМелко = document.getElementById("стСхемаМелко");
+  const операция = document.getElementById("стОперация");
+  const операцияМелко = document.getElementById("стОперацияМелко");
+  if (!сервер) return;
+
+  сервер.innerHTML = бейдж("ok", "доступен");
+  серверМелко.textContent = "панель ответила на /api/ops";
+
+  const бд = данные.db || {};
+  if (бд.ok) {
+    база.innerHTML = бейдж("ok", "доступна");
+    базаМелко.textContent = [бд.addr, бд.ns, бд.db].filter(Boolean).join(" / ");
+  } else {
+    база.innerHTML = бейдж("bad", "недоступна");
+    базаМелко.textContent = [бд.addr, бд.ns, бд.db].filter(Boolean).join(" / ") + (бд.error ? "\n" + бд.error : "");
+  }
+
+  const с = данные.schema || {};
+  const карта = {
+    ok: ["ok", "совпадает"],
+    missing: ["warn", "не отмечена"],
+    mismatch: ["bad", "отличается"],
+    db_unavailable: ["bad", "БД недоступна"],
+    schema_unavailable: ["bad", "эталон недоступен"],
+    unknown: ["muted", "неизвестно"]
+  };
+  const м = карта[с.status || "unknown"] || карта.unknown;
+  схема.innerHTML = бейдж(м[0], м[1]);
+  const детали = [];
+  if (с.message) детали.push(с.message);
+  if (с.expected_hash) детали.push("эталон: " + String(с.expected_hash).slice(0, 12) + "…");
+  if (с.db_hash) детали.push("в БД: " + String(с.db_hash).slice(0, 12) + "…");
+  if (с.applied_at) детали.push("применена: " + с.applied_at);
+  схемаМелко.textContent = детали.join("\n");
+
+  const задача = данные.runningTask;
+  if (данные.busy && задача) {
+    операция.innerHTML = бейдж("warn", "выполняется");
+    операцияМелко.textContent = (задача.op || "") + " (id: " + (задача.id || "") + ")" + (задача.started ? "\nначало: " + задача.started : "");
+  } else if (данные.busy) {
+    операция.innerHTML = бейдж("warn", "выполняется");
+    операцияМелко.textContent = данные.running ? ("id: " + данные.running) : "";
+  } else if (задача && задача.finished) {
+    const код = задача.code;
+    операция.innerHTML = бейдж(код === 0 ? "ok" : "bad", код === 0 ? "завершена" : "завершена с ошибкой");
+    операцияМелко.textContent = (задача.op || "") + " (id: " + (задача.id || "") + ", код: " + код + ")" + (задача.finished ? "\nконец: " + задача.finished : "");
+  } else {
+    операция.innerHTML = бейдж("muted", "нет активной операции");
+    операцияМелко.textContent = "";
+  }
+}
+
 // нарисовать строит карточки операций.
 function нарисовать(операции, занято) {
   список.innerHTML = "";
@@ -176,10 +259,24 @@ function нарисовать(операции, занято) {
 }
 
 async function обновитьСписок() {
-  const данные = await запрос("/api/ops");
-  нарисовать(данные.ops, данные.busy);
-  if (данные.cfgKnown && !document.getElementById("выгрузка").value) {
-    document.getElementById("выгрузка").value = данные.cfgKnown;
+  try {
+    const данные = await запрос("/api/ops");
+    нарисовать(данные.ops, данные.busy);
+    рисоватьСостояние(данные);
+    текущая = данные.running;
+    if (данные.cfgKnown && !document.getElementById("выгрузка").value) {
+      document.getElementById("выгрузка").value = данные.cfgKnown;
+    }
+    if (данные.hbk && !document.getElementById("платформа").value) {
+      document.getElementById("платформа").value = данные.hbk;
+    }
+    return данные;
+  } catch (ошибка) {
+    const сервер = document.getElementById("стСервер");
+    if (сервер) сервер.innerHTML = бейдж("bad", "нет ответа");
+    const серверМелко = document.getElementById("стСерверМелко");
+    if (серверМелко) серверМелко.textContent = String(ошибка.message || ошибка);
+    return null;
   }
 }
 
@@ -234,7 +331,9 @@ async function опросить() {
 
     if (!данные.running) {
       сказать(итог(данные), данные.code === 0 ? "хорошо" : "плохо");
-      нарисовать((await запрос("/api/ops")).ops, false);
+      const свежие = await запрос("/api/ops");
+      нарисовать(свежие.ops, false);
+      рисоватьСостояние(свежие);
       return false;
     }
     сказать("идёт, начало " + (данные.started || ""), "обычно");
@@ -271,20 +370,15 @@ async function остановить() {
 document.getElementById("журнал").addEventListener("dblclick", остановить);
 
 (async function начать() {
-  try {
-    const данные = await запрос("/api/ops");
-    нарисовать(данные.ops, данные.busy);
-    if (данные.cfgKnown) document.getElementById("выгрузка").value = данные.cfgKnown;
-    // Каталог платформы приходит не в этом ответе: он ищется при старте
-    // сервера и кладётся в поле один раз, чтобы человек не искал его руками.
-    if (данные.hbk) document.getElementById("платформа").value = данные.hbk;
-    if (данные.busy && данные.running) {
-      текущая = данные.running;
-      следить();
-    }
-  } catch (ошибка) {
-    сказать("сервер не отвечает: " + ошибка.message, "плохо");
+  const данные = await обновитьСписок();
+  if (данные && данные.busy && данные.running) {
+    текущая = данные.running;
+    следить();
+  } else if (!данные) {
+    сказать("сервер не отвечает", "плохо");
   }
+  // Периодически обновляем состояние сервера/БД/схемы и текущей операции.
+  setInterval(() => { обновитьСписок().catch(() => {}); }, 5000);
 })();
 </script>
 </body>
