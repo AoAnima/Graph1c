@@ -53,11 +53,11 @@ func main() {
 		аргументы = os.Args[1:]
 	}
 	switch команда {
-	case "serve":
+	case "serve", "mcp":
+		// Один бинарь без режимов: DB + web-панель всегда.
+		// Если stdin — pipe (MCP-клиент), дополнительно обслуживаем MCP stdio.
+		// Если запуск ручной (консоль/двойной клик) — просто ждём Ctrl+C.
 		запуститьServe(аргументы)
-		return
-	case "mcp":
-		запуститьMCP(аргументы)
 		return
 	}
 	// CLI-команды (ingest/update/rebuild/...)
@@ -559,10 +559,20 @@ func запуститьServe(args []string) {
 		}
 	}()
 
-	// Режим serve: DB + web-панель. Управление через веб-панель или через отдельный
-	// запуск `graph1c-runner mcp` для агентов (stdio). Без ключей: просто запустить бинарь.
+	// Один бинарь: DB + web-панель всегда. MCP stdio включается автоматически,
+	// если процесс запущен MCP-клиентом (stdin = pipe). При ручном запуске —
+	// просто ждём Ctrl+C.
+	stdinPipe := false
+	if fi, err := os.Stdin.Stat(); err == nil {
+		stdinPipe = (fi.Mode() & os.ModeCharDevice) == 0
+	}
 	fmt.Fprintln(os.Stderr, "готово: панель открыта, SurrealDB подключена. Ctrl+C для остановки.")
-	<-контекст.Done()
+	if stdinPipe {
+		fmt.Fprintln(os.Stderr, "обнаружен MCP-клиент (stdin pipe): включаю MCP stdio")
+		запуститьMCPСервер(контекст, к, *cfg)
+	} else {
+		<-контекст.Done()
+	}
 
 	контекстОстановки, отмена := context.WithTimeout(context.Background(), 5*time.Second)
 	defer отмена()
