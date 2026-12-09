@@ -492,13 +492,25 @@ func запуститьServe(args []string) {
 
 	бинарь := *dbBin
 	if бинарь == "" {
-		if найденный, ошибка := dbase.НайтиБинарь("surrealdb"); ошибка == nil {
-			бинарь = найденный
+		for _, кандидат := range []string{"surrealdb", filepath.Join(filepath.Dir(os.Args[0]), "..", "surrealdb"), filepath.Join(filepath.Dir(os.Args[0]), "surrealdb")} {
+			if найденный, ошибка := dbase.НайтиБинарь(кандидат); ошибка == nil {
+				бинарь = найденный
+				break
+			}
+		}
+	}
+	данные := *dbData
+	if данные == "data/db" {
+		for _, кандидат := range []string{"data/db", filepath.Join(filepath.Dir(os.Args[0]), "..", "data", "db"), filepath.Join(filepath.Dir(os.Args[0]), "data", "db")} {
+			if st, err := os.Stat(filepath.Dir(кандидат)); err == nil && st.IsDir() {
+				данные = кандидат
+				break
+			}
 		}
 	}
 
 	управляемая, адрес, ошибка := dbase.Запустить(dbase.Параметры{
-		Адрес: *addr, Бинарь: бинарь, Данные: *dbData,
+		Адрес: *addr, Бинарь: бинарь, Данные: данные,
 		Пользователь: *user, Пароль: *pass,
 		Движок: *dbEngine, Журнал: *dbLog,
 	})
@@ -516,7 +528,7 @@ func запуститьServe(args []string) {
 	}
 	панель, ошибка := web.Новая(к, каталогВеб, *cfg, web.Соединение{
 		Адрес: адрес, Пользователь: *user, Пароль: *pass, Пространство: *ns, База: *db,
-		БинарьБД: бинарь, ДанныеБД: *dbData, ДвижокБД: *dbEngine, ЖурналБД: *dbLog,
+		БинарьБД: бинарь, ДанныеБД: данные, ДвижокБД: *dbEngine, ЖурналБД: *dbLog,
 		УправляемаяБД: управляемая,
 	})
 	if ошибка != nil {
@@ -534,16 +546,15 @@ func запуститьServe(args []string) {
 		}
 	}()
 
-	// MCP stdio в том же процессе (stdout = протокол MCP, логи только stderr).
-	// Веб-панель работает в фоне; процесс живёт пока жив MCP канал/stdin.
-	запуститьMCPСервер(контекст, к, *cfg)
+	// Режим serve: DB + web-панель. Управление через веб-панель или через отдельный
+	// запуск `graph1c-runner mcp` для агентов (stdio). Без ключей: просто запустить бинарь.
+	fmt.Fprintln(os.Stderr, "готово: панель открыта, SurrealDB подключена. Ctrl+C для остановки.")
+	<-контекст.Done()
 
 	контекстОстановки, отмена := context.WithTimeout(context.Background(), 5*time.Second)
 	defer отмена()
 	_ = сервер.Shutdown(контекстОстановки)
-	if управляемая != nil {
-		_ = управляемая.Остановить()
-	}
+	_ = управляемая.Остановить()
 }
 
 // запуститьMCP запускает только MCP stdio режим.
