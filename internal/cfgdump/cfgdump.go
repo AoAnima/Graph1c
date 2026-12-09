@@ -24,12 +24,14 @@
 package cfgdump
 
 import (
+	"encoding/json"
 	"encoding/xml"
 	"fmt"
 	"io"
 	"os"
 	"path/filepath"
 	"sort"
+	"strconv"
 	"strings"
 	"unicode"
 )
@@ -48,9 +50,10 @@ type Object struct {
 	Kind    string `json:"kind"` // РегистрНакопления, Справочник, Документ…
 	Name    string `json:"name"`
 	Syn     string `json:"syn,omitempty"`
-	Path    string `json:"path"` // путь файла относительно корня выгрузки
-	Variant string `json:"variant,omitempty"`
-	Comment string `json:"comment,omitempty"`
+	Path    string         `json:"path"` // путь файла относительно корня выгрузки
+	Variant string         `json:"variant,omitempty"`
+	Comment string         `json:"comment,omitempty"`
+	Props   map[string]any `json:"props,omitempty"` // ключевые свойства метаданных для виртуальных таблиц и стандартных реквизитов
 
 	Dimensions []Member `json:"dimensions"`
 	Resources  []Member `json:"resources"`
@@ -61,9 +64,31 @@ type Object struct {
 
 	// RegisterRecords — регистры, по которым документ проводит движения.
 	RegisterRecords []string `json:"register_records,omitempty"`
+	// BasedOn — объекты, на основании которых вводится документ.
+	BasedOn []string `json:"based_on,omitempty"`
+	// SubsystemContent — объекты, входящие в подсистему.
+	SubsystemContent []string `json:"subsystem_content,omitempty"`
+	// EventSources, EventName, Handler — параметры подписки на событие.
+	EventSources []string `json:"event_sources,omitempty"`
+	EventName    string   `json:"event_name,omitempty"`
+	Handler      string   `json:"handler,omitempty"`
+	// MethodName — метод регламентного задания.
+	MethodName string `json:"method_name,omitempty"`
+	// DefinedTypes — состав определяемого типа (все v8:Type).
+	DefinedTypes []string `json:"defined_types,omitempty"`
+	// CommonAttrTargets — объекты, к которым привязан общий реквизит.
+	CommonAttrTargets []string `json:"common_attr_targets,omitempty"`
+	// JournalDocs — документы, входящие в журнал документов.
+	JournalDocs []string `json:"journal_docs,omitempty"`
 	// TablePartAttributes — реквизиты табличных частей: ключ — имя ТЧ,
 	// значение — список реквизитов.
 	TablePartAttributes map[string][]Member `json:"table_part_attributes,omitempty"`
+	// DCSSchemas — разобранные схемы компоновки данных (макеты СКД).
+	DCSSchemas []СхемаСКД `json:"dcs_schemas,omitempty"`
+	// FormEvents — события, команды и реквизиты форм (Form.xml / Form.bin).
+	FormEvents []FormEvent `json:"form_events,omitempty"`
+	// RoleRights — права и ограничения RLS из Roles/*/Ext/Rights.xml.
+	RoleRights []RoleRight `json:"role_rights,omitempty"`
 
 	// Body — читаемая сводка для полнотекстового поиска.
 	Body string `json:"body"`
@@ -156,6 +181,21 @@ func (n *узел) тип() string {
 		return t.Дети[0].Текст
 	}
 	return ""
+}
+
+// типы достаёт все строки <Type> внутри контейнера (для DefinedType и Source).
+func (n *узел) типы(контейнер string) []string {
+	t := n.потомок(контейнер)
+	if t == nil {
+		return nil
+	}
+	var out []string
+	for _, c := range t.потомки("Type") {
+		if v := strings.TrimSpace(c.Текст); v != "" {
+			out = append(out, v)
+		}
+	}
+	return out
 }
 
 // разобрать читает XML в дерево одним проходом по токенам.
@@ -348,6 +388,7 @@ func разобратьОбъект(file string, вид видОбъекта) (*
 		Syn:                 props.синоним(),
 		Path:                filepath.ToSlash(filepath.Join(вид.Каталог, filepath.Base(file))),
 		Comment:             props.текст("Comment"),
+		Props:               извлечьСвойства(props),
 		Dimensions:          []Member{},
 		Resources:           []Member{},
 		Attributes:          []Member{},
@@ -405,9 +446,39 @@ func разобратьОбъект(file string, вид видОбъекта) (*
 						Name: имя,
 						Type: видФормы(file, имя),
 					})
+					основа := strings.TrimSuffix(filepath.Base(file), filepath.Ext(file))
+					o.FormEvents = append(o.FormEvents, РазобратьФормуОбъекта(file, вид.Каталог, основа, имя)...)
+				}
+			case "Template":
+				if имя := strings.TrimSpace(c.Текст); имя != "" {
+					каталог := filepath.Dir(file)
+					основа := strings.TrimSuffix(filepath.Base(file), filepath.Ext(file))
+					путьМакет := filepath.ToSlash(filepath.Join(вид.Каталог, основа, "Templates", имя, "Ext", "Template.xml"))
+					файлМакет := filepath.Join(каталог, основа, "Templates", имя, "Ext", "Template.xml")
+					if скд, err := РазборСКДФайл(файлМакет, имя, путьМакет); err == nil && скд != nil {
+						o.DCSSchemas = append(o.DCSSchemas, *скд)
+					}
 				}
 			}
 		}
+	}
+
+	if вид.Русский == "ОбщийМакет" {
+		каталог := filepath.Dir(file)
+		основа := strings.TrimSuffix(filepath.Base(file), filepath.Ext(file))
+		путьМакет := filepath.ToSlash(filepath.Join(вид.Каталог, основа, "Ext", "Template.xml"))
+		файлМакет := filepath.Join(каталог, основа, "Ext", "Template.xml")
+		if скд, err := РазборСКДФайл(файлМакет, o.Name, путьМакет); err == nil && скд != nil {
+			o.DCSSchemas = append(o.DCSSchemas, *скд)
+		}
+	}
+	if вид.Русский == "ОбщаяФорма" {
+		основа := strings.TrimSuffix(filepath.Base(file), filepath.Ext(file))
+		o.FormEvents = append(o.FormEvents, РазобратьФормуОбъекта(file, вид.Каталог, основа, "")...)
+	}
+	if вид.Русский == "Роль" {
+		основа := strings.TrimSuffix(filepath.Base(file), filepath.Ext(file))
+		o.RoleRights = РазобратьПраваРоли(file, основа)
 	}
 
 	// RegisterRecords — регистры, по которым документ проводит движения.
@@ -416,6 +487,63 @@ func разобратьОбъект(file string, вид видОбъекта) (*
 		for _, item := range rr.Дети {
 			if имя := strings.TrimSpace(item.Текст); имя != "" {
 				o.RegisterRecords = append(o.RegisterRecords, имя)
+			}
+		}
+	}
+
+	// BasedOn — ввод на основании (документ/справочник → документ).
+	if bo := props.потомок("BasedOn"); bo != nil {
+		for _, item := range bo.Дети {
+			if имя := strings.TrimSpace(item.Текст); имя != "" {
+				o.BasedOn = append(o.BasedOn, имя)
+			}
+		}
+	}
+
+	// Состав подсистем и общих реквизитов (Properties/Content).
+	if cnt := props.потомок("Content"); cnt != nil {
+		for _, item := range cnt.Дети {
+			if вид.Русский == "Подсистема" {
+				if имя := strings.TrimSpace(item.Текст); имя != "" {
+					o.SubsystemContent = append(o.SubsystemContent, имя)
+				}
+			} else if вид.Русский == "ОбщийРеквизит" {
+				мет := strings.TrimSpace(item.текст("Metadata"))
+				исп := strings.TrimSpace(item.текст("Use"))
+				if мет != "" && (исп == "" || исп == "Use") {
+					o.CommonAttrTargets = append(o.CommonAttrTargets, мет)
+				}
+			}
+		}
+	}
+
+	// Подписки на события: Source, Event, Handler.
+	if вид.Русский == "ПодпискаНаСобытие" {
+		o.EventSources = props.типы("Source")
+		o.EventName = props.текст("Event")
+		o.Handler = props.текст("Handler")
+	}
+
+	// Регламентные задания: MethodName.
+	if вид.Русский == "РегламентноеЗадание" {
+		o.MethodName = props.текст("MethodName")
+	}
+
+	// Определяемый тип: список всех типов в Properties/Type.
+	if вид.Русский == "ОпределяемыйТип" {
+		o.DefinedTypes = props.типы("Type")
+	}
+
+	// Общий реквизит: сам тип реквизита тоже может быть ссылочным.
+	if вид.Русский == "ОбщийРеквизит" {
+		o.DefinedTypes = props.типы("Type")
+	}
+
+	// Журнал документов: RegisteredDocuments.
+	if rd := props.потомок("RegisteredDocuments"); rd != nil {
+		for _, item := range rd.Дети {
+			if имя := strings.TrimSpace(item.Текст); имя != "" {
+				o.JournalDocs = append(o.JournalDocs, имя)
 			}
 		}
 	}
@@ -583,4 +711,108 @@ func первыйБукваПрописная(s string) rune {
 		return unicode.ToUpper(r)
 	}
 	return 0
+}
+
+// СвойстваОбъектаИзФайла читает ключевые свойства метаданных из Properties файла XML.
+func СвойстваОбъектаИзФайла(file string) (map[string]any, error) {
+	f, err := os.Open(file)
+	if err != nil {
+		return nil, err
+	}
+	defer f.Close()
+	корень, err := разобрать(f)
+	if err != nil {
+		return nil, err
+	}
+	for _, n := range обход(корень) {
+		if n.Имя == "Properties" {
+			return извлечьСвойства(n), nil
+		}
+	}
+	return nil, nil
+}
+
+// РусскийКлюч переводит английскую пару «Type.Name» в «РусскийВид.Name».
+func РусскийКлюч(сырой string) string {
+	префикс, имя, ок := strings.Cut(сырой, ".")
+	if !ок {
+		return сырой
+	}
+	for _, в := range видыОбъектов {
+		if в.Элемент == префикс {
+			return в.Русский + "." + имя
+		}
+	}
+	if рус, есть := ссылкиПлатформы[префикс]; есть {
+		return strings.TrimSuffix(рус, "Ссылка") + "." + имя
+	}
+	switch префикс {
+	case "ChartOfCharacteristicTypes":
+		return "ПланВидовХарактеристик." + имя
+	case "AccountingRegister":
+		return "РегистрБухгалтерии." + имя
+	case "CalculationRegister":
+		return "РегистрРасчёта." + имя
+	}
+	return сырой
+}
+
+// извлечьСвойства собирает ключевые флаги объекта из Properties для виртуальных таблиц и стандартных реквизитов.
+func извлечьСвойства(props *узел) map[string]any {
+	if props == nil {
+		return nil
+	}
+	m := make(map[string]any)
+	for _, b := range []string{"Hierarchical", "Correspondence", "ActionPeriod", "BasePeriod"} {
+		if strings.EqualFold(props.текст(b), "true") {
+			m[b] = true
+		}
+	}
+	for _, s := range []string{
+		"HierarchyType", "CodeType", "NumberType",
+		"RegisterType", "InformationRegisterPeriodicity", "WriteMode", "EditType",
+	} {
+		if v := props.текст(s); v != "" {
+			m[s] = v
+		}
+	}
+	for _, n := range []string{"CodeLength", "DescriptionLength", "NumberLength"} {
+		if v := props.текст(n); v != "" {
+			if num, err := strconv.Atoi(v); err == nil {
+				m[n] = num
+			}
+		}
+	}
+	for _, ref := range []string{"ChartOfAccounts", "ChartOfCalculationTypes"} {
+		if v := props.текст(ref); v != "" {
+			m[ref] = РусскийКлюч(v)
+		}
+	}
+	if ow := props.потомок("Owners"); ow != nil {
+		var owners []string
+		for _, item := range ow.Дети {
+			if t := strings.TrimSpace(item.Текст); t != "" {
+				owners = append(owners, РусскийКлюч(t))
+			}
+		}
+		if len(owners) > 0 {
+			m["Owners"] = owners
+		}
+	}
+	if len(m) == 0 {
+		return nil
+	}
+	return m
+}
+
+// КодироватьСвойства сериализует карту свойств в компактную JSON-строку.
+func КодироватьСвойства(m map[string]any) string {
+	if len(m) == 0 {
+		return ""
+	}
+	b, err := json.Marshal(m)
+	if err != nil {
+		return ""
+	}
+	return string(b)
 }

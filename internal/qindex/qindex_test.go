@@ -225,3 +225,56 @@ func min(a, b int) int {
 	}
 	return b
 }
+
+func TestИзвлечениеСКДЗапросовИНормализацияТаблиц(t *testing.T) {
+	корень := t.TempDir()
+	bslDir := filepath.Join(корень, "Reports", "Тест", "Ext")
+	tplDir := filepath.Join(корень, "Reports", "Тест", "Templates", "ОсновнаяСхемаКомпоновкиДанных", "Ext")
+	if err := os.MkdirAll(bslDir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.MkdirAll(tplDir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(bslDir, "ObjectModule.bsl"), []byte("Запрос = \"ВЫБРАТЬ Ссылка ИЗ РегистрРасчета.Начисления\";"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	скд := `<?xml version="1.0" encoding="UTF-8"?>
+<DataCompositionSchema xmlns="http://v8.1c.ru/8.1/data-composition-system/schema" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance">
+	<dataSet xsi:type="DataSetQuery">
+		<name>Набор</name>
+		<query>ВЫБРАТЬ Ссылка ИЗ РегистрСведений.СостоянияЭД</query>
+	</dataSet>
+</DataCompositionSchema>`
+	if err := os.WriteFile(filepath.Join(tplDir, "Template.xml"), []byte(скд), 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	запросы, err := Извлечь(корень)
+	if err != nil {
+		t.Fatalf("Извлечь: %v", err)
+	}
+	if len(запросы) != 2 {
+		t.Fatalf("ожидалось 2 запроса (bsl + skd), получили %d", len(запросы))
+	}
+
+	var естьBSL, естьSKD bool
+	for _, з := range запросы {
+		_, _, _, таблицы := Разметить(з.Текст)
+		switch з.Источник {
+		case "bsl":
+			естьBSL = true
+			if len(таблицы) != 1 || таблицы[0] != "РегистрРасчёта.Начисления" {
+				t.Errorf("таблицы BSL = %v, ждали РегистрРасчёта.Начисления", таблицы)
+			}
+		case "skd":
+			естьSKD = true
+			if з.Строка != 5 || len(таблицы) != 1 || таблицы[0] != "РегистрСведений.СостоянияЭД" {
+				t.Errorf("СКД запрос = %+v, таблицы = %v", з, таблицы)
+			}
+		}
+	}
+	if !естьBSL || !естьSKD {
+		t.Errorf("естьBSL=%v естьSKD=%v", естьBSL, естьSKD)
+	}
+}

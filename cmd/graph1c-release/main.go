@@ -84,6 +84,7 @@ var программы = []программа{
 // документы едут вместе с программами. Отсутствие — замечание, а не причина
 // отказа от сборки: пакет без части документации запускается.
 var документы = []string{
+	"НАЧНИ_С_ЭТОГО.md",
 	"README.md",
 	"РУКОВОДСТВО.md",
 	"MCP.md",
@@ -435,6 +436,9 @@ func собратьСостав(каталог string, сSurrealDB, сИсход
 			"не найдена глава «Работа с запросами» — справочник запросов не наполнится")
 	}
 
+	// Antigravity: скилы, GEMINI.md и шаблон mcp_config.json.
+	замечания = append(замечания, положитьAntigravity(корень)...)
+
 	// SurrealDB по требованию.
 	//
 	// Имя переменной не «если»: это зарезервированное слово Go, и читается
@@ -470,6 +474,76 @@ func собратьСостав(каталог string, сSurrealDB, сИсход
 	}
 
 	return замечания, критичное
+}
+
+// положитьAntigravity кладёт GEMINI.md и .agents/skills/ прямо в корень пакета
+// (чтобы Antigravity подхватывал их сразу при открытии распакованной папки),
+// а также шаблон antigravity\mcp_config.example.json.
+func положитьAntigravity(кореньПакета string) (замечания []string) {
+	папкаШаблонов := filepath.Join(кореньПакета, "antigravity")
+	if ошибка := os.MkdirAll(папкаШаблонов, 0o755); ошибка != nil {
+		return []string{"не создать каталог antigravity: " + ошибка.Error()}
+	}
+
+	нашёлПравила := false
+	for _, канд := range []string{
+		filepath.Join(проект, "GEMINI.md"),
+		filepath.Join(filepath.Dir(проект), "GEMINI.md"),
+	} {
+		if свид, ош := os.Stat(канд); ош == nil && !свид.IsDir() {
+			if ошКоп := копировать(канд, filepath.Join(кореньПакета, "GEMINI.md")); ошКоп != nil {
+				замечания = append(замечания, "не скопировать GEMINI.md: "+ошКоп.Error())
+			} else {
+				нашёлПравила = true
+			}
+			break
+		}
+	}
+	if !нашёлПравила {
+		замечания = append(замечания, "не найден GEMINI.md для Antigravity")
+	}
+
+	нашёлСкилы := false
+	for _, канд := range []string{
+		filepath.Join(проект, ".agents", "skills"),
+		filepath.Join(filepath.Dir(проект), ".agents", "skills"),
+	} {
+		if свид, ош := os.Stat(канд); ош == nil && свид.IsDir() {
+			назнач := filepath.Join(кореньПакета, ".agents", "skills")
+			if ошКоп := скопироватьКаталог(канд, назнач); ошКоп != nil {
+				замечания = append(замечания, "не скопировать .agents/skills: "+ошКоп.Error())
+			} else {
+				нашёлСкилы = true
+			}
+			break
+		}
+	}
+	if !нашёлСкилы {
+		замечания = append(замечания, "не найден каталог .agents\\skills для Antigravity")
+	}
+
+	шаблонMCP := `{
+  "mcpServers": {
+    "graph1c": {
+      "command": "C:\\graph1c\\bin\\graph1c-mcp.exe",
+      "args": [
+        "-addr", "127.0.0.1:8000",
+        "-user", "root",
+        "-pass", "root",
+        "-ns", "graph1c",
+        "-db", "graph1c",
+        "-cfg", "D:\\Выгрузки\\1С_Конфигурация",
+        "-db-bin", "C:\\graph1c\\surrealdb\\surreal-v3.3.0.windows-amd64.exe",
+        "-db-data", "C:\\graph1c\\data\\db"
+      ]
+    }
+  }
+}
+`
+	if ошибка := os.WriteFile(filepath.Join(папкаШаблонов, "mcp_config.example.json"), []byte(шаблонMCP), 0o644); ошибка != nil {
+		замечания = append(замечания, "не записать mcp_config.example.json: "+ошибка.Error())
+	}
+	return замечания
 }
 
 // положить копирует файл проекта и отвечает, удалось ли.

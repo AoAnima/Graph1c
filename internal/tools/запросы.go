@@ -7,6 +7,7 @@ import (
 	"strings"
 
 	"graph1c/internal/mcp"
+	"graph1c/internal/textproc"
 )
 
 //Инструменты доступа к корпусу запросов: методика из документации и работающие
@@ -58,7 +59,7 @@ func (г *Граф) queryGuide(ctx context.Context, args map[string]any) (*mcp.T
 		), nil
 
 	case запрос != "":
-		слова := разобратьСлова(запрос)
+		слова := расширитьСловаПоиска(разобратьСлова(запрос), 12)
 		if len(слова) == 0 {
 			return mcp.ErrorResult("q обязателен: слово или фраза для поиска"), nil
 		}
@@ -92,6 +93,7 @@ func (г *Граф) queryGuide(ctx context.Context, args map[string]any) (*mcp.T
 // таблиц, и копировать такой пример нельзя.
 func (г *Граф) queryExamples(ctx context.Context, args map[string]any) (*mcp.ToolResult, error) {
 	таблица, _ := mcp.Args(args).String("table", "")
+	таблица = нормализоватьКлюч(таблица)
 	запрос, _ := mcp.Args(args).String("q", "")
 	свойство, _ := mcp.Args(args).String("feature", "")
 	включитьСборные := mcp.Args(args).Bool("include_assembled", false)
@@ -138,7 +140,7 @@ func (г *Граф) queryExamples(ctx context.Context, args map[string]any) (*mc
 			порядок, лимит)})
 	}
 	if запрос != "" {
-		слова := разобратьСлова(запрос)
+		слова := расширитьСловаПоиска(разобратьСлова(запрос), 12)
 		if len(слова) == 0 {
 			return mcp.ErrorResult("q обязателен: слово для поиска"), nil
 		}
@@ -204,6 +206,28 @@ func разобратьСлова(фраза string) []string {
 		слова = append(слова, с)
 	}
 	return слова
+}
+
+// расширитьСловаПоиска дополняет базовые слова морфологией и доменными синонимами (до maxTerms).
+func расширитьСловаПоиска(база []string, maxTerms int) []string {
+	видели := map[string]bool{}
+	итог := make([]string, 0, maxTerms)
+	добавить := func(w string) {
+		if len(итог) >= maxTerms || len([]rune(w)) < 2 || видели[w] {
+			return
+		}
+		видели[w] = true
+		итог = append(итог, w)
+	}
+	for _, с := range база {
+		добавить(с)
+	}
+	for _, с := range база {
+		for _, v := range textproc.ВариантыСлова(с) {
+			добавить(v)
+		}
+	}
+	return итог
 }
 
 // базоваяТаблица убирает имя виртуальной таблицы: из

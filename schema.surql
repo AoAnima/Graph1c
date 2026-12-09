@@ -39,6 +39,7 @@ DEFINE FIELD OVERWRITE syn        ON cfg_object TYPE string   DEFAULT '';
 DEFINE FIELD OVERWRITE kind       ON cfg_object TYPE string   DEFAULT '';  -- подвид: Валюты, Договоры
 DEFINE FIELD OVERWRITE path       ON cfg_object TYPE string   DEFAULT '';  -- Catalogs/Организации.xml
 DEFINE FIELD OVERWRITE hash       ON cfg_object TYPE string   DEFAULT '';  -- хеш содержимого модулей: для обновления
+DEFINE FIELD OVERWRITE props      ON cfg_object TYPE string   DEFAULT '';  -- JSON ключевых свойств метаданных (Иерархия, Владельцы, ВидРегистра...)
 DEFINE FIELD OVERWRITE in_count   ON cfg_object TYPE int      DEFAULT 0;
 DEFINE FIELD OVERWRITE out_count  ON cfg_object TYPE int      DEFAULT 0;
 DEFINE FIELD OVERWRITE modules    ON cfg_object TYPE int      DEFAULT 0;   -- модулей в конфигурации
@@ -90,6 +91,34 @@ DEFINE FIELD OVERWRITE comment ON cfg_member TYPE string DEFAULT '';
 DEFINE INDEX OVERWRITE cfg_member_object ON cfg_member FIELDS object;
 DEFINE INDEX OVERWRITE cfg_member_name   ON cfg_member FIELDS name;
 
+-- События, команды и реквизиты управляемых (Form.xml) и обычных (Form.bin) форм.
+DEFINE TABLE OVERWRITE cfg_form_event SCHEMAFULL;
+DEFINE FIELD OVERWRITE object  ON cfg_form_event TYPE record<cfg_object>;
+DEFINE FIELD OVERWRITE form    ON cfg_form_event TYPE string;
+DEFINE FIELD OVERWRITE module  ON cfg_form_event TYPE string DEFAULT '';
+DEFINE FIELD OVERWRITE kind    ON cfg_form_event TYPE string;
+DEFINE FIELD OVERWRITE element ON cfg_form_event TYPE string DEFAULT '';
+DEFINE FIELD OVERWRITE event   ON cfg_form_event TYPE string DEFAULT '';
+DEFINE FIELD OVERWRITE handler ON cfg_form_event TYPE string DEFAULT '';
+DEFINE INDEX OVERWRITE cfg_form_event_obj     ON cfg_form_event FIELDS object;
+DEFINE INDEX OVERWRITE cfg_form_event_handler ON cfg_form_event FIELDS handler;
+
+-- Права ролей (Roles/*/Ext/Rights.xml) и ограничения доступа на уровне записей (RLS).
+DEFINE TABLE OVERWRITE cfg_right SCHEMAFULL;
+DEFINE FIELD OVERWRITE role        ON cfg_right TYPE record<cfg_object>;
+DEFINE FIELD OVERWRITE role_name   ON cfg_right TYPE string;
+DEFINE FIELD OVERWRITE object      ON cfg_right TYPE string;
+DEFINE FIELD OVERWRITE object_key  ON cfg_right TYPE string DEFAULT '';
+DEFINE FIELD OVERWRITE set_for_new ON cfg_right TYPE bool DEFAULT false;
+DEFINE FIELD OVERWRITE rights      ON cfg_right TYPE array DEFAULT [];
+DEFINE FIELD OVERWRITE rights.*    ON cfg_right TYPE string;
+DEFINE FIELD OVERWRITE denied      ON cfg_right TYPE array DEFAULT [];
+DEFINE FIELD OVERWRITE denied.*    ON cfg_right TYPE string;
+DEFINE FIELD OVERWRITE rls         ON cfg_right TYPE array DEFAULT [];
+DEFINE FIELD OVERWRITE rls.*       ON cfg_right TYPE string;
+DEFINE INDEX OVERWRITE cfg_right_role   ON cfg_right FIELDS role;
+DEFINE INDEX OVERWRITE cfg_right_objkey ON cfg_right FIELDS object_key;
+
 -- ──────────────────────────────── Модули и код ──────────────────────────────
 
 -- Один файл .bsl из выгрузки конфигурации.
@@ -121,10 +150,16 @@ DEFINE INDEX OVERWRITE cfg_method_body_fts ON cfg_method FIELDS body
 -- одноимённый метод может быть объявлен в нескольких модулях, и карточка
 -- показывает все места.
 DEFINE TABLE OVERWRITE cfg_declaration SCHEMAFULL;
-DEFINE FIELD OVERWRITE method ON cfg_declaration TYPE record<cfg_method>;
-DEFINE FIELD OVERWRITE module ON cfg_declaration TYPE record<cfg_module>;
-DEFINE FIELD OVERWRITE kind   ON cfg_declaration TYPE string;    -- Процедура | Функция
-DEFINE FIELD OVERWRITE line   ON cfg_declaration TYPE int;       -- номер строки в файле выгрузки
+DEFINE FIELD OVERWRITE method      ON cfg_declaration TYPE record<cfg_method>;
+DEFINE FIELD OVERWRITE module      ON cfg_declaration TYPE record<cfg_module>;
+DEFINE FIELD OVERWRITE kind        ON cfg_declaration TYPE string;                  -- Процедура | Функция
+DEFINE FIELD OVERWRITE line        ON cfg_declaration TYPE int;                     -- номер строки в файле выгрузки
+DEFINE FIELD OVERWRITE end_line    ON cfg_declaration TYPE int           DEFAULT 0; -- строка КонецПроцедуры/КонецФункции
+DEFINE FIELD OVERWRITE lines       ON cfg_declaration TYPE int           DEFAULT 0; -- размер метода в строках
+DEFINE FIELD OVERWRITE export      ON cfg_declaration TYPE bool          DEFAULT false;
+DEFINE FIELD OVERWRITE directive   ON cfg_declaration TYPE string        DEFAULT ''; -- &НаСервере и т.д.
+DEFINE FIELD OVERWRITE doc_comment ON cfg_declaration TYPE string        DEFAULT ''; -- 1–3 строки комментария над методом
+DEFINE FIELD OVERWRITE tasks       ON cfg_declaration TYPE array<string> DEFAULT []; -- метки #задача внутри метода
 DEFINE INDEX OVERWRITE cfg_decl_method ON cfg_declaration FIELDS method;
 DEFINE INDEX OVERWRITE cfg_decl_module ON cfg_declaration FIELDS module;
 
@@ -277,10 +312,15 @@ DEFINE FIELD OVERWRITE assembled ON cfg_query_text TYPE bool DEFAULT false;
 -- Таблицы-источники, которые использует запрос: Справочник.Товары,
 -- РегистрНакопления.ТоварыВРезервеНаСкладах.Остатки и т. п.
 DEFINE FIELD OVERWRITE tables   ON cfg_query_text TYPE array<string> DEFAULT [];
+-- Источник запроса: bsl (из .bsl) или skd (из схемы компоновки данных Template.xml).
+DEFINE FIELD OVERWRITE source   ON cfg_query_text TYPE string DEFAULT 'bsl';
+-- Связь с объектом-владельцем (для обоих источников bsl и skd).
+DEFINE FIELD OVERWRITE owner    ON cfg_query_text TYPE option<record<cfg_object>> DEFAULT NONE;
 -- Связь с модулем-владельцем: идентификатор cfg_module совпадает с путём,
 -- поэтому связь точная и ищется обычным выбором.
 DEFINE FIELD OVERWRITE mod      ON cfg_query_text TYPE option<record<cfg_module>>;
 DEFINE INDEX OVERWRITE cfg_query_text_module ON cfg_query_text FIELDS module;
+DEFINE INDEX OVERWRITE cfg_query_text_owner  ON cfg_query_text FIELDS owner;
 DEFINE INDEX OVERWRITE cfg_query_text_tables ON cfg_query_text FIELDS tables;
 -- tables — массив имён таблиц, FULLTEXT по нему не строится: поиск по нему
 -- идёт предикатом tables CONTAINS, а полнотекст — только по тексту запроса.

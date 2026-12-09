@@ -251,3 +251,131 @@ func TestРусскийТип(t *testing.T) {
 		}
 	}
 }
+
+func TestPhase3_ПодсистемыПодпискиЗаданияИОпределяемыеТипы(t *testing.T) {
+	корень := t.TempDir()
+	записать := func(подкаталог, имя, содержимое string) {
+		t.Helper()
+		каталог := filepath.Join(корень, подкаталог)
+		if err := os.MkdirAll(каталог, 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(filepath.Join(каталог, имя+".xml"), []byte(содержимое), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	записать("Subsystems", "Продажи", `<?xml version="1.0" encoding="UTF-8"?>
+<MetaDataObject xmlns="http://v8.1c.ru/8.3/MDClasses" xmlns:xr="http://v8.1c.ru/8.3/xcf/readable">
+	<Subsystem><Properties><Name>Продажи</Name>
+		<Content><xr:Item>Document.Реализация</xr:Item></Content>
+	</Properties></Subsystem>
+</MetaDataObject>`)
+
+	записать("Documents", "Реализация", `<?xml version="1.0" encoding="UTF-8"?>
+<MetaDataObject xmlns="http://v8.1c.ru/8.3/MDClasses" xmlns:xr="http://v8.1c.ru/8.3/xcf/readable">
+	<Document><Properties><Name>Реализация</Name>
+		<BasedOn><xr:Item>Document.ЗаказПокупателя</xr:Item></BasedOn>
+	</Properties></Document>
+</MetaDataObject>`)
+
+	записать("EventSubscriptions", "ПередЗаписьюДок", `<?xml version="1.0" encoding="UTF-8"?>
+<MetaDataObject xmlns="http://v8.1c.ru/8.3/MDClasses" xmlns:v8="http://v8.1c.ru/8.1/data/core">
+	<EventSubscription><Properties><Name>ПередЗаписьюДок</Name>
+		<Source><v8:Type>cfg:DocumentObject.Реализация</v8:Type></Source>
+		<Event>BeforeWrite</Event>
+		<Handler>CommonModule.ОбщийМодуль1.Обработчик</Handler>
+	</Properties></EventSubscription>
+</MetaDataObject>`)
+
+	записать("ScheduledJobs", "Обмен", `<?xml version="1.0" encoding="UTF-8"?>
+<MetaDataObject xmlns="http://v8.1c.ru/8.3/MDClasses">
+	<ScheduledJob><Properties><Name>Обмен</Name>
+		<MethodName>CommonModule.ОбщийМодуль1.ВыполнитьОбмен</MethodName>
+	</Properties></ScheduledJob>
+</MetaDataObject>`)
+
+	записать("DefinedTypes", "ЛюбойОбъект", `<?xml version="1.0" encoding="UTF-8"?>
+<MetaDataObject xmlns="http://v8.1c.ru/8.3/MDClasses" xmlns:v8="http://v8.1c.ru/8.1/data/core">
+	<DefinedType><Properties><Name>ЛюбойОбъект</Name>
+		<Type><v8:Type>cfg:DocumentRef.Реализация</v8:Type><v8:Type>xs:string</v8:Type></Type>
+	</Properties></DefinedType>
+</MetaDataObject>`)
+
+	cfg, err := Load(корень)
+	if err != nil {
+		t.Fatalf("Load: %v", err)
+	}
+	поКлючу := map[string]Object{}
+	for _, о := range cfg.Objects {
+		поКлючу[о.Kind+"."+о.Name] = о
+	}
+	if len(поКлючу["Подсистема.Продажи"].SubsystemContent) != 1 {
+		t.Errorf("SubsystemContent = %v", поКлючу["Подсистема.Продажи"].SubsystemContent)
+	}
+	if len(поКлючу["Документ.Реализация"].BasedOn) != 1 {
+		t.Errorf("BasedOn = %v", поКлючу["Документ.Реализация"].BasedOn)
+	}
+	подп := поКлючу["ПодпискаНаСобытие.ПередЗаписьюДок"]
+	if подп.EventName != "BeforeWrite" || подп.Handler == "" || len(подп.EventSources) != 1 {
+		t.Errorf("подписка разобрана неполно: %+v", подп)
+	}
+	if поКлючу["РегламентноеЗадание.Обмен"].MethodName == "" {
+		t.Errorf("MethodName пуст")
+	}
+	if len(поКлючу["ОпределяемыйТип.ЛюбойОбъект"].DefinedTypes) != 2 {
+		t.Errorf("DefinedTypes = %v", поКлючу["ОпределяемыйТип.ЛюбойОбъект"].DefinedTypes)
+	}
+}
+
+func TestРазборСКДБайт(t *testing.T) {
+	xmlСКД := `<?xml version="1.0" encoding="UTF-8"?>
+<DataCompositionSchema xmlns="http://v8.1c.ru/8.1/data-composition-system/schema"
+ xmlns:v8="http://v8.1c.ru/8.1/data/core" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance">
+	<dataSet xsi:type="DataSetQuery">
+		<name>НаборДанных1</name>
+		<field xsi:type="DataSetFieldField">
+			<dataPath>Номенклатура</dataPath>
+			<field>Номенклатура</field>
+			<title xsi:type="v8:LocalStringType"><v8:item><v8:lang>ru</v8:lang><v8:content>Товар</v8:content></v8:item></title>
+		</field>
+		<query>ВЫБРАТЬ
+	Т.Номенклатура
+ИЗ
+	РегистрНакопления.ТоварыНаСкладах КАК Т</query>
+	</dataSet>
+	<calculatedField>
+		<dataPath>Наценка</dataPath>
+		<expression>СуммаПродажи - Себестоимость</expression>
+	</calculatedField>
+	<totalField>
+		<dataPath>СуммаПродажи</dataPath>
+		<expression>Сумма(СуммаПродажи)</expression>
+		<group>ОбщийИтог</group>
+	</totalField>
+	<parameter>
+		<name>Период</name>
+		<valueType><v8:Type>v8:StandardPeriod</v8:Type></valueType>
+	</parameter>
+</DataCompositionSchema>`
+
+	скд, err := РазборСКДБайт([]byte(xmlСКД), "ОсновнаяСхемаКомпоновкиДанных", "Reports/Тест/Templates/ОсновнаяСхемаКомпоновкиДанных/Ext/Template.xml")
+	if err != nil {
+		t.Fatalf("РазборСКДБайт: %v", err)
+	}
+	if скд == nil {
+		t.Fatal("ожидалась разобранная схема СКД")
+	}
+	if len(скд.Запросы) != 1 || скд.Запросы[0].Строка != 11 || !strings.Contains(скд.Запросы[0].Текст, "ТоварыНаСкладах") {
+		t.Errorf("Запросы = %+v", скд.Запросы)
+	}
+	if len(скд.Поля) != 2 || скд.Поля[0].Syn != "Товар" || скд.Поля[1].Comment != "вычисляемое" {
+		t.Errorf("Поля = %+v", скд.Поля)
+	}
+	if len(скд.Ресурсы) != 1 || скд.Ресурсы[0].Name != "СуммаПродажи" {
+		t.Errorf("Ресурсы = %+v", скд.Ресурсы)
+	}
+	if len(скд.Параметры) != 1 || скд.Параметры[0].Name != "Период" {
+		t.Errorf("Параметры = %+v", скд.Параметры)
+	}
+}

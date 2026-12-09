@@ -22,20 +22,22 @@ package qindex
 import (
 	"fmt"
 	"io/fs"
-	"os"
 	"path/filepath"
 	"regexp"
 	"sort"
 	"strings"
+
+	"graph1c/internal/cfgdump"
 )
 
-// Запрос — один текст запроса из модуля.
+// Запрос — один текст запроса из модуля или схемы СКД.
 type Запрос struct {
-	ID      string `json:"i"` // «путь:строка», при повторе «путь:строка#2»
-	Модуль  string `json:"m"` // Documents/Заказ/Ext/ObjectModule.bsl
-	Строка  int    `json:"l"` // строка начала, с единицы
-	Текст   string `json:"t"` // текст запроса без кавычек и префиксов |
-	Сборный bool   `json:"d"` // собран конкатенацией: содержит вставки кода
+	ID       string `json:"i"` // «путь:строка», при повторе «путь:строка#2»
+	Модуль   string `json:"m"` // Documents/Заказ/Ext/ObjectModule.bsl или Reports/.../Template.xml
+	Строка   int    `json:"l"` // строка начала, с единицы
+	Текст    string `json:"t"` // текст запроса без кавычек и префиксов |
+	Сборный  bool   `json:"d"` // собран конкатенацией: содержит вставки кода
+	Источник string `json:"s"` // bsl | skd
 }
 
 // литерал — один строковый литерал исходника.
@@ -59,14 +61,14 @@ type литерал struct {
 //     встретилось как часть имени поля.
 var началоКлючевого = regexp.MustCompile(`(?im)^[ \t]*(ВЫБРАТЬ|SELECT)(?:[\s|]|$)`)
 
-// Извлечь читает выгрузку и возвращает все тексты запросов.
+// Извлечь читает выгрузку и возвращает все тексты запросов (.bsl и схемы СКД).
 func Извлечь(корень string) ([]*Запрос, error) {
-	файлы, err := найтиМодули(корень)
+	файлы, макеты, err := найтиИсточники(корень)
 	if err != nil {
 		return nil, err
 	}
-	if len(файлы) == 0 {
-		return nil, fmt.Errorf("в %s нет ни одного .bsl", корень)
+	if len(файлы) == 0 && len(макеты) == 0 {
+		return nil, fmt.Errorf("в %s нет ни одного .bsl или Template.xml", корень)
 	}
 
 	все := make([]*Запрос, 0, 4096)
@@ -77,43 +79,91 @@ func Извлечь(корень string) ([]*Запрос, error) {
 		}
 		все = append(все, найденные...)
 	}
+	for _, файл := range макеты {
+		найденные := извлечьСКДФайл(файл, корень)
+		все = append(все, найденные...)
+	}
 	if len(все) == 0 {
 		return nil, fmt.Errorf("запросы не найдены ни в одном модуле из %d", len(файлы))
 	}
 	return все, nil
 }
 
-// найтиМодули собирает все .bsl под указанным каталогом.
-//
-// Обход дерева, а не Glob: в Go шаблон «**» не рекурсивен, он равнозначен
-// «*» и находит .bsl только в верхнем каталоге. На выгрузке это 4 файла
-// вместо 2384 — выглядит как «запросов нет», хотя их тысячи.
-func найтиМодули(корень string) ([]string, error) {
+// найтиИсточники собирает все .bsl и Ext/Template.xml под указанным каталогом.
+func найтиИсточники(корень string) ([]string, []string, error) {
 	var файлы []string
+	var макеты []string
 	err := filepath.WalkDir(корень, func(путь string, запись fs.DirEntry, ошибка error) error {
 		if ошибка != nil {
-			// Недоступный подкаталог не должен ронять всю загрузку.
 			return nil //nolint:nilerr
 		}
-		if !запись.IsDir() && strings.EqualFold(filepath.Ext(путь), ".bsl") {
+		if запись.IsDir() {
+			return nil
+		}
+		if strings.EqualFold(filepath.Ext(путь), ".bsl") ||
+			(strings.EqualFold(filepath.Base(путь), "Form.bin") &&
+				strings.EqualFold(filepath.Base(filepath.Dir(путь)), "Ext")) {
 			файлы = append(файлы, путь)
+			return nil
+		}
+		if strings.EqualFold(filepath.Base(путь), "Template.xml") &&
+			strings.EqualFold(filepath.Base(filepath.Dir(путь)), "Ext") {
+			макеты = append(макеты, путь)
 		}
 		return nil
 	})
 	if err != nil {
-		return nil, fmt.Errorf("обход %s: %w", корень, err)
+		return nil, nil, fmt.Errorf("обход %s: %w", корень, err)
 	}
 	sort.Strings(файлы)
-	return файлы, nil
+	sort.Strings(макеты)
+	return файлы, макеты, nil
 }
 
-// извлечьФайл находит тексты запросов в одном модуле.
+func извлечьСКДФайл(файл, корень string) []*Запрос {
+	относительный, err := filepath.Rel(корень, файл)
+	if err != nil {
+		относительный = файл
+	}
+	относительный = filepath.ToSlash(относительный)
+	// Имя макета — каталог перед /Ext/Template.xml
+	макет := filepath.Base(filepath.Dir(filepath.Dir(файл)))
+	схема, err := cfgdump.РазборСКДФайл(файл, макет, относительный)
+	if err != nil || схема == nil || len(схема.Запросы) == 0 {
+		return nil
+	}
+	повторов := make(map[string]int)
+	итог := make([]*Запрос, 0, len(схема.Запросы))
+	for _, з := range схема.Запросы {
+		текст := strings.TrimSpace(strings.ReplaceAll(strings.ReplaceAll(з.Текст, "\r\n", "\n"), "\r", "\n"))
+		if текст == "" {
+			continue
+		}
+		строка := з.Строка
+		if строка < 1 {
+			строка = 1
+		}
+		итог = append(итог, &Запрос{
+			ID:       ключЗапроса(повторов, относительный, строка),
+			Модуль:   относительный,
+			Строка:   строка,
+			Текст:    текст,
+			Сборный:  false,
+			Источник: "skd",
+		})
+	}
+	return итог
+}
+
+// извлечьФайл находит тексты запросов в одном модуле (.bsl или Form.bin).
 func извлечьФайл(файл, корень string) ([]*Запрос, error) {
-	данные, err := os.ReadFile(файл)
+	исходник, err := cfgdump.ПрочитатьИсходникМодуля(файл)
 	if err != nil {
 		return nil, fmt.Errorf("чтение %s: %w", файл, err)
 	}
-	исходник := string(данные)
+	if strings.TrimSpace(исходник) == "" {
+		return nil, nil
+	}
 
 	относительный, err := filepath.Rel(корень, файл)
 	if err != nil {
@@ -148,11 +198,12 @@ func извлечьФайл(файл, корень string) ([]*Запрос, err
 		}
 
 		найденные = append(найденные, &Запрос{
-			ID:      ключЗапроса(повторов, относительный, нумерация[л.начало]),
-			Модуль:  относительный,
-			Строка:  нумерация[л.начало],
-			Текст:   strings.TrimSpace(strings.Join(куски, "\n")),
-			Сборный: len(цепочка) > 1,
+			ID:       ключЗапроса(повторов, относительный, нумерация[л.начало]),
+			Модуль:   относительный,
+			Строка:   нумерация[л.начало],
+			Текст:    strings.TrimSpace(strings.Join(куски, "\n")),
+			Сборный:  len(цепочка) > 1,
+			Источник: "bsl",
 		})
 	}
 	return найденные, nil

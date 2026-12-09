@@ -20,15 +20,21 @@ func Залить(к *store.Клиент, корень string, журнал func
 	}
 
 	модулей := map[string]bool{}
-	сборных := 0
+	сборных, скд := 0, 0
 	for _, з := range запросы {
 		модулей[з.Модуль] = true
 		if з.Сборный {
 			сборных++
 		}
+		if з.Источник == "skd" {
+			скд++
+		}
 	}
-	журнал("найдено запросов: %d в %d модулях, из них сборных: %d",
-		len(запросы), len(модулей), сборных)
+	журнал("найдено запросов: %d в %d источниках (из них сборных: %d, макетов СКД: %d)",
+		len(запросы), len(модулей), сборных, скд)
+
+	// Связываем каждый запрос с объектом-владельцем (и для bsl, и для skd).
+	владелецПоМодулю, владелецПоПрефиксу := загрузитьКартуВладельцев(к)
 
 	if _, err := к.Выполнить("DELETE cfg_query_text;"); err != nil {
 		return 0, fmt.Errorf("очистка корпуса запросов: %w", err)
@@ -36,21 +42,33 @@ func Залить(к *store.Клиент, корень string, журнал func
 
 	колонки := []string{
 		"id", "module", "line", "text", "lines", "chars",
-		"has_temp", "has_sub", "has_uni", "assembled", "tables", "mod",
+		"has_temp", "has_sub", "has_uni", "assembled", "tables",
+		"source", "owner", "mod",
 	}
 
 	строки := make([]string, 0, len(запросы))
 	for _, з := range запросы {
 		временные, вложенные, объединяет, таблицы := Разметить(з.Текст)
+		источник := з.Источник
+		if источник == "" {
+			источник = "bsl"
+		}
+		владелец := определитьВладельца(з.Модуль, источник, владелецПоМодулю, владелецПоПрефиксу)
+		модЗапись := "NONE"
+		if источник == "bsl" {
+			модЗапись = идЗаписи("cfg_module", з.Модуль)
+		}
 		строки = append(строки, fmt.Sprintf(
-			"(%s, %s, %d, %s, %d, %d, %s, %s, %s, %s, %s, %s)",
+			"(%s, %s, %d, %s, %d, %d, %s, %s, %s, %s, %s, %s, %s, %s)",
 			store.Кавычка(з.ID), store.Кавычка(з.Модуль), з.Строка,
 			store.Кавычка(з.Текст),
 			len(strings.Split(з.Текст, "\n")), len([]rune(з.Текст)),
 			булево(временные), булево(вложенные), булево(объединяет),
 			булево(з.Сборный),
 			список(таблицы),
-			идЗаписи("cfg_module", з.Модуль),
+			store.Кавычка(источник),
+			идЗаписи("cfg_object", владелец),
+			модЗапись,
 		))
 	}
 
@@ -132,4 +150,52 @@ func идЗаписи(таблица, ключ string) string {
 	}
 	экранированный := strings.ReplaceAll(ключ, "'", "\\'")
 	return fmt.Sprintf("type::record('%s', '%s')", таблица, экранированный)
+}
+
+func загрузитьКартуВладельцев(к *store.Клиент) (map[string]string, map[string]string) {
+	поМодулю := map[string]string{}
+	поПрефиксу := map[string]string{}
+
+	var модули []struct {
+		Путь     string `json:"path"`
+		Владелец string `json:"owner"`
+	}
+	if err := к.Значение("SELECT path, owner.key AS owner FROM cfg_module WHERE owner != NONE", &модули); err == nil {
+		for _, м := range модули {
+			if м.Путь != "" && м.Владелец != "" {
+				поМодулю[м.Путь] = м.Владелец
+			}
+		}
+	}
+
+	var объекты []struct {
+		Ключ string `json:"key"`
+		Путь string `json:"path"`
+	}
+	if err := к.Значение("SELECT key, path FROM cfg_object WHERE path != ''", &объекты); err == nil {
+		for _, о := range объекты {
+			if о.Ключ != "" && о.Путь != "" {
+				поПрефиксу[strings.TrimSuffix(о.Путь, ".xml")] = о.Ключ
+			}
+		}
+	}
+	return поМодулю, поПрефиксу
+}
+
+func определитьВладельца(путь, источник string, поМодулю, поПрефиксу map[string]string) string {
+	if источник == "bsl" {
+		if в, ок := поМодулю[путь]; ок {
+			return в
+		}
+	}
+	чистый := путь
+	for _, маркер := range []string{"/Ext/", "/Templates/", "/Forms/", "/Commands/"} {
+		if i := strings.Index(чистый, маркер); i >= 0 {
+			чистый = чистый[:i]
+		}
+	}
+	if в, ок := поПрефиксу[чистый]; ок {
+		return в
+	}
+	return ""
 }

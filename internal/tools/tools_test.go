@@ -1,8 +1,10 @@
 package tools
 
 import (
+	"context"
 	"fmt"
 	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 
@@ -355,4 +357,177 @@ func itoa(n int) string {
 		n /= 10
 	}
 	return цифры
+}
+
+func TestОбрезатьРуны_БезопаснаяКириллица(t *testing.T) {
+	исходник := strings.Repeat("Я", 350)
+	got := обрезатьРуны(исходник, 300)
+	if !strings.HasSuffix(got, "...") {
+		t.Fatalf("ожидалось многоточие: %q", got)
+	}
+	if len([]rune(got)) != 303 {
+		t.Errorf("длина в рунах = %d, ждали 303", len([]rune(got)))
+	}
+}
+
+func TestВырезатьМетод_ПолноеТелоИЛимит(t *testing.T) {
+	код := "// Заголовок\n&НаСервере\nПроцедура Тест()\n\t// комментарий\n\tЗапрос = \"ВЫБРАТЬ 1\";\nКонецПроцедуры\n\nПроцедура Другая()\nКонецПроцедуры\n"
+	got := вырезатьМетод(код, 3, 40, "CommonModules/М/Ext/Module.bsl")
+	if !strings.Contains(got, "// комментарий") || !strings.Contains(got, `Запрос = "ВЫБРАТЬ 1";`) {
+		t.Errorf("комментарии и строки не сохранились:\n%s", got)
+	}
+	if !strings.Contains(got, "КонецПроцедуры") || strings.Contains(got, "Другая()") {
+		t.Errorf("границы метода неверны:\n%s", got)
+	}
+}
+
+func TestРазобратьСигнатуру_МногострочнаяИЭкспорт(t *testing.T) {
+	строки := []string{
+		"&НаСервере",
+		"Функция ПолучитьДанные(",
+		"    ДокументСсылка, // ссылка",
+		"    ДатаАктуальности = Неопределено)",
+		"    Экспорт",
+		"    Возврат Неопределено;",
+		"КонецФункции",
+	}
+	дир, сиг, эксп := разобратьСигнатуру(строки, 2)
+	if дир != "&НаСервере" {
+		t.Errorf("директива = %q, ждали &НаСервере", дир)
+	}
+	if !эксп {
+		t.Errorf("экспорт = false, ждали true")
+	}
+	if !strings.Contains(сиг, "Функция ПолучитьДанные(") || !strings.Contains(сиг, "ДатаАктуальности = Неопределено)") {
+		t.Errorf("сигнатура собрана неверно: %q", сиг)
+	}
+}
+
+func TestCfgModuleSource_ЧтениеИЗащитаПути(t *testing.T) {
+	корень := t.TempDir()
+	подпапка := filepath.Join(корень, "CommonModules", "Тест", "Ext")
+	if err := os.MkdirAll(подпапка, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	файл := filepath.Join(подпапка, "Module.bsl")
+	if err := os.WriteFile(файл, []byte("Строка1\nСтрока2\nСтрока3\nСтрока4\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	г := Новый(nil, корень)
+
+	рез, err := г.cfgModuleSource(context.Background(), map[string]any{
+		"path": "CommonModules/Тест/Ext/Module.bsl",
+		"line": 3, "around": 1,
+	})
+	if err != nil || рез.IsError {
+		t.Fatalf("cfgModuleSource ошибка: %v / %+v", err, рез)
+	}
+	текст := рез.Content[0].Text
+	if !strings.Contains(текст, "→     3  Строка3") {
+		t.Errorf("нет маркера на строке 3:\n%s", текст)
+	}
+
+	// Попытка выхода за пределы выгрузки должна блокироваться.
+	обход, _ := г.cfgModuleSource(context.Background(), map[string]any{
+		"path": "../../secret.txt",
+	})
+	if !обход.IsError {
+		t.Errorf("выход за пределы -cfg должен возвращать ошибку")
+	}
+}
+
+func TestПрочитатьBasedOn(t *testing.T) {
+	xmlФайл := filepath.Join(t.TempDir(), "Док.xml")
+	содержимое := `<?xml version="1.0" encoding="UTF-8"?>
+<MetaDataObject xmlns="http://v8.1c.ru/8.3/MDClasses" xmlns:xr="http://v8.1c.ru/8.3/xcf/readable">
+	<Document><Properties>
+		<BasedOn>
+			<xr:Item>Document.ЗаказПокупателя</xr:Item>
+			<xr:Item>Catalog.Контрагенты</xr:Item>
+		</BasedOn>
+	</Properties></Document>
+</MetaDataObject>`
+	if err := os.WriteFile(xmlФайл, []byte(содержимое), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	got := прочитатьBasedOn(xmlФайл)
+	if len(got) != 2 || got[0] != "Документ.ЗаказПокупателя" || got[1] != "Справочник.Контрагенты" {
+		t.Errorf("BasedOn = %v", got)
+	}
+}
+
+func TestНормализацияВидаИКлюча(t *testing.T) {
+	виды := [][2]string{
+		{"Отчет", "Отчёт"},
+		{"Отчеты", "Отчёт"},
+		{"Отчёты", "Отчёт"},
+		{"Отчёт", "Отчёт"},
+		{"Документы", "Документ"},
+		{"Справочники", "Справочник"},
+		{"РегистрыРасчета", "РегистрРасчёта"},
+		{"РегистрРасчета", "РегистрРасчёта"},
+		{"РегистрыНакопления", "РегистрНакопления"},
+		{"Обработки", "Обработка"},
+		{"", ""},
+	}
+	for _, tc := range виды {
+		if got := нормализоватьВид(tc[0]); got != tc[1] {
+			t.Errorf("нормализоватьВид(%q) = %q, ожидалось %q", tc[0], got, tc[1])
+		}
+	}
+
+	ключи := [][2]string{
+		{"Отчеты.АнализДоступностиТоваровНаСкладах", "Отчёт.АнализДоступностиТоваровНаСкладах"},
+		{"Отчет.АнализДоступностиТоваровНаСкладах", "Отчёт.АнализДоступностиТоваровНаСкладах"},
+		{"Отчёт.АнализДоступностиТоваровНаСкладах", "Отчёт.АнализДоступностиТоваровНаСкладах"},
+		{"Документы.ЗаказПокупателя", "Документ.ЗаказПокупателя"},
+		{"РегистрыРасчета.ОсновныеНачисления", "РегистрРасчёта.ОсновныеНачисления"},
+		{"БезТочки", "БезТочки"},
+	}
+	for _, tc := range ключи {
+		if got := нормализоватьКлюч(tc[0]); got != tc[1] {
+			t.Errorf("нормализоватьКлюч(%q) = %q, ожидалось %q", tc[0], got, tc[1])
+		}
+	}
+}
+
+func TestИнструментыСодержатНовые(t *testing.T) {
+	г := Новый(nil, "")
+	список := г.Инструменты()
+	имена := map[string]bool{}
+	for _, и := range список {
+		имена[и.Name] = true
+	}
+	for _, ждём := range []string{"cfg_object_queries", "cfg_object_summary", "cfg_object_code", "cfg_doc_flow", "cfg_module_source", "cfg_role_rights"} {
+		if !имена[ждём] {
+			t.Errorf("инструмент %s не зарегистрирован", ждём)
+		}
+	}
+	if len(список) != 21 {
+		t.Errorf("ожидалось 21 инструмент, зарегистрировано %d", len(список))
+	}
+}
+
+func TestПрочитатьЛокальныеСКД(t *testing.T) {
+	корень := t.TempDir()
+	tplDir := filepath.Join(корень, "Reports", "ТестСКД", "Templates", "ОсновнаяСхемаКомпоновкиДанных", "Ext")
+	if err := os.MkdirAll(tplDir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	скд := `<?xml version="1.0" encoding="UTF-8"?>
+<DataCompositionSchema xmlns="http://v8.1c.ru/8.1/data-composition-system/schema" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance">
+	<dataSet xsi:type="DataSetQuery">
+		<name>Набор1</name>
+		<query>ВЫБРАТЬ Ссылка ИЗ Справочник.Номенклатура</query>
+	</dataSet>
+	<totalField><dataPath>Сумма</dataPath><expression>Сумма(Сумма)</expression></totalField>
+</DataCompositionSchema>`
+	if err := os.WriteFile(filepath.Join(tplDir, "Template.xml"), []byte(скд), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	г := Новый(nil, корень)
+	схемы := г.прочитатьЛокальныеСКД("Reports/ТестСКД")
+	if len(схемы) != 1 || len(схемы[0].Запросы) != 1 || len(схемы[0].Ресурсы) != 1 {
+		t.Fatalf("схемы = %+v", схемы)
+	}
 }

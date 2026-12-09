@@ -18,15 +18,16 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
-	"os"
 	"path/filepath"
 	сортировка "sort"
 	"strconv"
 	"strings"
 	"unicode/utf8"
 
+	"graph1c/internal/cfgdump"
 	"graph1c/internal/mcp"
 	"graph1c/internal/store"
+	"graph1c/internal/textproc"
 )
 
 // Граф — обёртка над клиентом SurrealDB с готовыми запросами.
@@ -49,17 +50,16 @@ func (г *Граф) Инструменты() []*mcp.Tool {
 		{
 			Name:  "cfg_object_find",
 			Title: "Найти объект метаданных",
-			Description: "Ищет объект конфигурации по имени, синониму или виду. " +
-				"Возвращает вид, имя, ключ и счётчики. Начинать с этого, когда " +
-				"название объекта известно лишь примерно.",
+			Description: "Ищет объект конфигурации по имени, синониму или виду (без учёта регистра). " +
+				"Возвращает вид, имя, ключ и счётчики. Если указан kind, q можно не задавать — " +
+				"вернутся все объекты этого вида.",
 			InputSchema: &mcp.Schema{
 				Type: "object",
 				Properties: map[string]*mcp.Prop{
-					"q":     {Type: "string", Description: "Подстрока имени или синонима"},
+					"q":     {Type: "string", Description: "Подстрока имени или синонима (необязательна при указанном kind)"},
 					"kind":  {Type: "string", Description: "Вид объекта: Документ, Справочник, РегистрСведений…"},
 					"limit": {Type: "integer", Description: "Сколько вернуть", Default: 20, Minimum: f(1), Maximum: f(200)},
 				},
-				Required: []string{"q"},
 			},
 			Handler: г.cfgObjectFind,
 		},
@@ -67,13 +67,13 @@ func (г *Граф) Инструменты() []*mcp.Tool {
 			Name:  "cfg_object_card",
 			Title: "Карточка объекта со связями",
 			Description: "Возвращает объект по ключу «Вид.Имя» вместе со входящими и " +
-				"исходящими связями cfg_ref: кто ссылается на него, через какой реквизит " +
-				"или табличную часть, и на кого ссылается он сам.",
+				"исходящими связями cfg_ref (реквизиты, ТЧ, движения), связями по вызовам cfg_use, " +
+				"а также что сам объект читает запросами и кто читает его.",
 			InputSchema: &mcp.Schema{
 				Type: "object",
 				Properties: map[string]*mcp.Prop{
 					"key":   {Type: "string", Description: "Ключ вида: Документ.ЗаказПокупателя"},
-					"via":   {Type: "string", Description: "Ограничить вид связи: Реквизит, Измерение, Ресурс, ТабличнаяЧасть"},
+					"via":   {Type: "string", Description: "Фильтр вида связи: Реквизит, РеквизитТЧ, Измерение, Ресурс, ТабличнаяЧасть, Движение или вызов"},
 					"limit": {Type: "integer", Description: "Сколько связей с каждой стороны", Default: 40, Minimum: f(1), Maximum: f(500)},
 				},
 				Required: []string{"key"},
@@ -115,12 +115,15 @@ func (г *Граф) Инструменты() []*mcp.Tool {
 			Name:  "cfg_method_neighbors",
 			Title: "Соседи метода по вызовам",
 			Description: "Кто вызывает метод и кого вызывает он сам, с числом рёбер. " +
-				"Нужен, чтобы оценить blast radius правки или найти цепочку обработчиков.",
+				"Можно ограничить по object или module, чтобы не смешивать одноимённые " +
+				"методы разных объектов (например, ОбработкаПроведения).",
 			InputSchema: &mcp.Schema{
 				Type: "object",
 				Properties: map[string]*mcp.Prop{
-					"name":  {Type: "string", Description: "Имя метода"},
-					"limit": {Type: "integer", Description: "Сколько с каждой стороны", Default: 30, Minimum: f(1), Maximum: f(500)},
+					"name":   {Type: "string", Description: "Имя метода"},
+					"object": {Type: "string", Description: "Фильтр по объекту-владельцу модуля: Документ.ЗаказПокупателя"},
+					"module": {Type: "string", Description: "Фильтр по пути модуля: Documents/ЗаказПокупателя/Ext/ObjectModule.bsl"},
+					"limit":  {Type: "integer", Description: "Сколько с каждой стороны", Default: 30, Minimum: f(1), Maximum: f(500)},
 				},
 				Required: []string{"name"},
 			},
@@ -142,16 +145,106 @@ func (г *Граф) Инструменты() []*mcp.Tool {
 			Handler: г.cfgObjectModules,
 		},
 		{
+			Name:  "cfg_object_code",
+			Title: "Методы, шапки и вызовы объекта",
+			Description: "Возвращает объявленные процедуры и функции объекта (или одного модуля): " +
+				"имя, вид, диапазон строк (line..end_line, размер lines), Экспорт, директиву, " +
+				"комментарий-шапку, метки #задача, сигнатуру и вызываемые методы (внутренние и внешние).",
+			InputSchema: &mcp.Schema{
+				Type: "object",
+				Properties: map[string]*mcp.Prop{
+					"key":         {Type: "string", Description: "Ключ вида: Документ.ЗаказПокупателя или ОбщийМодуль.ОбщегоНазначения"},
+					"module":      {Type: "string", Description: "Опциональный фильтр по пути/имени модуля: ObjectModule.bsl"},
+					"export_only": {Type: "boolean", Description: "Показывать только экспортные методы", Default: false},
+					"limit":       {Type: "integer", Description: "Сколько методов вернуть", Default: 200, Minimum: f(1), Maximum: f(1000)},
+				},
+				Required: []string{"key"},
+			},
+			Handler: г.cfgObjectCode,
+		},
+		{
+			Name:  "cfg_object_queries",
+			Title: "Запросы и схемы СКД объекта",
+			Description: "Возвращает все запросы объекта из модулей (.bsl) и макетов СКД (Template.xml): " +
+				"таблицы-источники, параметры/поля/ресурсы СКД и текст запросов (с предпросмотром или целиком при full=true).",
+			InputSchema: &mcp.Schema{
+				Type: "object",
+				Properties: map[string]*mcp.Prop{
+					"key":    {Type: "string", Description: "Ключ объекта: Отчет.АнализДоступностиТоваровНаСкладах или Отчеты.ДиаграммаСостоянияЭДО"},
+					"source": {Type: "string", Description: "Фильтр источника: bsl или skd (по умолчанию все)"},
+					"full":   {Type: "boolean", Description: "Вернуть полный текст SQL без обрезки", Default: false},
+					"limit":  {Type: "integer", Description: "Сколько запросов вернуть", Default: 20, Minimum: f(1), Maximum: f(100)},
+				},
+				Required: []string{"key"},
+			},
+			Handler: г.cfgObjectQueries,
+		},
+		{
+			Name:  "cfg_object_summary",
+			Title: "Сводный паспорт работы объекта (за 1 вызов)",
+			Description: "Объясняющий паспорт для любого объекта (Отчёт, Обработка, Документ, Справочник, " +
+				"Регистр, ОбщийМодуль): назначение и подсистемы, реквизиты/ТЧ/измерения/формы/СКД, " +
+				"читаемые запросами и СКД таблицы (без полного SQL), доработки #задача, связи cfg_ref/cfg_use " +
+				"и компактная карта методов (размеры, шапки, Экспорт, кто кого вызывает).",
+			InputSchema: &mcp.Schema{
+				Type: "object",
+				Properties: map[string]*mcp.Prop{
+					"key":   {Type: "string", Description: "Ключ объекта: Отчеты.АнализДоступностиТоваровНаСкладах, Обработка.АРМ_Логист, Документ.ЗаказПокупателя"},
+					"limit": {Type: "integer", Description: "Ограничение строк в секциях связей и методов", Default: 40, Minimum: f(1), Maximum: f(200)},
+				},
+				Required: []string{"key"},
+			},
+			Handler: г.cfgObjectSummary,
+		},
+		{
+			Name:  "cfg_module_source",
+			Title: "Фрагмент файла модуля .bsl",
+			Description: "Читает произвольный диапазон строк из файла .bsl в выгрузке (-cfg). " +
+				"Нужен, чтобы посмотреть место вызова по path и line из cfg_method_usage " +
+				"или код в теле модуля вне процедур.",
+			InputSchema: &mcp.Schema{
+				Type: "object",
+				Properties: map[string]*mcp.Prop{
+					"path":   {Type: "string", Description: "Путь модуля относительно выгрузки: Documents/ЗаказПокупателя/Ext/ObjectModule.bsl"},
+					"line":   {Type: "integer", Description: "Центральная строка (если задан диапазон around)", Minimum: f(1)},
+					"around": {Type: "integer", Description: "Строк до и после line", Default: 25, Minimum: f(0), Maximum: f(200)},
+					"from":   {Type: "integer", Description: "Начальная строка (вместо line/around)", Minimum: f(1)},
+					"to":     {Type: "integer", Description: "Конечная строка (макс. 400 строк за вызов)", Minimum: f(1)},
+				},
+				Required: []string{"path"},
+			},
+			Handler: г.cfgModuleSource,
+		},
+		{
+			Name:  "cfg_doc_flow",
+			Title: "Паспорт документа или регистра",
+			Description: "Сводная картина за один вызов: движения документа по регистрам " +
+				"(или какие документы двигают регистр), табличные части/измерения/ресурсы, " +
+				"ссылки, ввод на основании (BasedOn из XML), доработки с #задача, кто читает " +
+				"объект запросами и ключевые обработчики.",
+			InputSchema: &mcp.Schema{
+				Type: "object",
+				Properties: map[string]*mcp.Prop{
+					"key":   {Type: "string", Description: "Ключ объекта: Документ.ЗаказПокупателя или РегистрНакопления.ТоварыНаСкладах"},
+					"limit": {Type: "integer", Description: "Ограничение строк в секциях связей", Default: 40, Minimum: f(1), Maximum: f(200)},
+				},
+				Required: []string{"key"},
+			},
+			Handler: г.cfgDocFlow,
+		},
+		{
 			Name:  "cfg_method_source",
 			Title: "Исходный текст метода",
-			Description: "Возвращает тело метода. Сначала ищет в базе (поле body, " +
-				"заполняется при ingest). Если нет — читает файл с диска. " +
-				"Нужен, чтобы прочитать код метода.",
+			Description: "Возвращает исходный текст метода с номерами строк, комментариями и " +
+				"литералами из файла выгрузки (-cfg). Для одноимённых методов можно уточнить " +
+				"object или module. Если сервер запущен без -cfg — берёт очищенное тело из базы.",
 			InputSchema: &mcp.Schema{
 				Type: "object",
 				Properties: map[string]*mcp.Prop{
 					"name":   {Type: "string", Description: "Имя метода"},
-					"around": {Type: "integer", Description: "Сколько строк вокруг показать (только при чтении с диска)", Default: 40, Minimum: f(0), Maximum: f(400)},
+					"object": {Type: "string", Description: "Ключ объекта: Документ.ЗаказПокупателя"},
+					"module": {Type: "string", Description: "Путь модуля: Documents/ЗаказПокупателя/Ext/ObjectModule.bsl"},
+					"around": {Type: "integer", Description: "Ограничение строк (0 — метод целиком при чтении с диска)", Default: 40, Minimum: f(0), Maximum: f(400)},
 				},
 				Required: []string{"name"},
 			},
@@ -199,8 +292,7 @@ func (г *Граф) Инструменты() []*mcp.Tool {
 			Description: "Обходит граф от объекта на заданную глубину и возвращает узлы " +
 				"и рёбра. В отличие от cfg_object_card, который даёт один уровень, здесь " +
 				"можно пройти на 2–3 шага и увидеть всю цепочку: кто ссылается на объект, " +
-				"на кого ссылается он, кого вызывает и кто вызывает его. Нужен, чтобы понять " +
-				"последствия правки объекта, а не только его ближайшие связи.",
+				"на кого ссылается он, кого вызывает и кто вызывает его. Ограничивается max_edges.",
 			InputSchema: &mcp.Schema{
 				Type: "object",
 				Properties: map[string]*mcp.Prop{
@@ -208,6 +300,7 @@ func (г *Граф) Инструменты() []*mcp.Tool {
 					"depth":     {Type: "integer", Description: "На сколько шагов отойти от объекта", Default: 2, Minimum: f(1), Maximum: f(3)},
 					"direction": {Type: "string", Description: "both — обе стороны, in — кто ссылается, out — на кого ссылается", Default: "both"},
 					"kind":      {Type: "string", Description: "ref — только связи по реквизитам, use — только вызовы, пусто — все", Default: ""},
+					"max_edges": {Type: "integer", Description: "Максимум рёбер в ответе (защита от переполнения на объектах-хабах)", Default: 200, Minimum: f(1), Maximum: f(1000)},
 				},
 				Required: []string{"key"},
 			},
@@ -315,6 +408,25 @@ func (г *Граф) Инструменты() []*mcp.Tool {
 			},
 			Handler: г.helpSearch,
 		},
+		{
+			Name:  "cfg_role_rights",
+			Title: "Права ролей и RLS по объекту или роли",
+			Description: "Возвращает права (Read, Insert, Update, Delete, Posting и др.) и ограничения доступа " +
+				"на уровне записей (RLS / restrictionByCondition) из Rights.xml. " +
+				"Можно искать по объекту (какие роли и как к нему пускают), по роли (к каким объектам есть доступ) " +
+				"или отобрать все записи с RLS (only_rls=true).",
+			InputSchema: &mcp.Schema{
+				Type: "object",
+				Properties: map[string]*mcp.Prop{
+					"object":   {Type: "string", Description: "Ключ объекта: Документ.ПеремещениеТоваров или Справочник.Контрагенты"},
+					"role":     {Type: "string", Description: "Имя или ключ роли: АдресноеХранение или Роль.АдресноеХранение"},
+					"right":    {Type: "string", Description: "Фильтр по разрешённому праву: Read, Update, Delete, Posting…"},
+					"only_rls": {Type: "boolean", Description: "Показать только объекты/роли с условиями RLS", Default: false},
+					"limit":    {Type: "integer", Description: "Сколько записей вернуть", Default: 60, Minimum: f(1), Maximum: f(500)},
+				},
+			},
+			Handler: г.cfgRoleRights,
+		},
 	}
 }
 
@@ -402,63 +514,255 @@ func запись(таблица, ключ string) string {
 	return fmt.Sprintf("type::record(%s, %s)", кавычка(таблица), кавычка(ключ))
 }
 
-// cfgObjectFind ищет объект по подстроке имени или синонима.
-func (г *Граф) cfgObjectFind(ctx context.Context, args map[string]any) (*mcp.ToolResult, error) {
-	q, err := mcp.Args(args).String("q", "")
-	if err != nil || q == "" {
-		return mcp.ErrorResult("q обязателен: подстрока имени или синонима"), nil
-	}
-	limit, _ := mcp.Args(args).Int("limit", 20, 1, 200)
-	вид, _ := mcp.Args(args).String("kind", "")
-
-	условие := fmt.Sprintf("(name CONTAINS %s OR syn CONTAINS %s OR key CONTAINS %s)",
-		кавычка(q), кавычка(q), кавычка(q))
-	if вид != "" {
-		условие += " AND type = " + кавычка(вид)
-	}
-	return г.выполнить(шаг{"объекты", fmt.Sprintf(
-		"SELECT key, type, name, syn, in_count, out_count, modules, defined, calls "+
-			"FROM cfg_object WHERE %s ORDER BY calls DESC, name LIMIT %d", условие, limit)}), nil
+var синонимыВида = map[string]string{
+	"отчет":                   "Отчёт",
+	"отчёт":                   "Отчёт",
+	"отчеты":                  "Отчёт",
+	"отчёты":                  "Отчёт",
+	"документ":                "Документ",
+	"документы":               "Документ",
+	"справочник":              "Справочник",
+	"справочники":             "Справочник",
+	"перечисление":            "Перечисление",
+	"перечисления":            "Перечисление",
+	"обработка":               "Обработка",
+	"обработки":               "Обработка",
+	"регистрнакопления":       "РегистрНакопления",
+	"регистрынакопления":      "РегистрНакопления",
+	"регистрсведений":         "РегистрСведений",
+	"регистрысведений":        "РегистрСведений",
+	"регистррасчета":          "РегистрРасчёта",
+	"регистррасчёта":          "РегистрРасчёта",
+	"регистрырасчета":         "РегистрРасчёта",
+	"регистрырасчёта":         "РегистрРасчёта",
+	"регистрбухгалтерии":      "РегистрБухгалтерии",
+	"регистрыбухгалтерии":     "РегистрБухгалтерии",
+	"общиймодуль":             "ОбщийМодуль",
+	"общиемодули":             "ОбщийМодуль",
+	"подсистема":              "Подсистема",
+	"подсистемы":              "Подсистема",
+	"роль":                    "Роль",
+	"роли":                    "Роль",
+	"константа":               "Константа",
+	"константы":               "Константа",
+	"подписканасобытие":       "ПодпискаНаСобытие",
+	"подпискинасобытие":       "ПодпискаНаСобытие",
+	"регламентноезадание":     "РегламентноеЗадание",
+	"регламентныезадания":     "РегламентноеЗадание",
+	"журналдокументов":        "ЖурналДокументов",
+	"журналыдокументов":       "ЖурналДокументов",
+	"бизнеспроцесс":           "БизнесПроцесс",
+	"бизнеспроцессы":          "БизнесПроцесс",
+	"задача":                  "Задача",
+	"задачи":                  "Задача",
+	"плановидовхарактеристик": "ПланВидовХарактеристик",
+	"планывидовхарактеристик": "ПланВидовХарактеристик",
+	"плансчетов":              "ПланСчетов",
+	"планысчетов":             "ПланСчетов",
+	"планобмена":              "ПланОбмена",
+	"планыобмена":             "ПланОбмена",
+	"определяемыйтип":         "ОпределяемыйТип",
+	"определяемыетипы":        "ОпределяемыйТип",
+	"общийреквизит":           "ОбщийРеквизит",
+	"общиереквизиты":          "ОбщийРеквизит",
+	"функциональнаяопция":     "ФункциональнаяОпция",
+	"функциональныеопции":     "ФункциональнаяОпция",
 }
 
-// cfgObjectCard отдаёт объект и его связи в обе стороны.
+// нормализоватьВид приводит вид объекта к каноническому виду в базе
+// (например: «Отчет» / «Отчеты» → «Отчёт», «Документы» → «Документ»).
+func нормализоватьВид(вид string) string {
+	v := strings.TrimSpace(вид)
+	if v == "" {
+		return ""
+	}
+	if канон, ок := синонимыВида[strings.ToLower(v)]; ок {
+		return канон
+	}
+	return v
+}
+
+// нормализоватьКлюч приводит префикс ключа «Вид.Имя» к каноническому виду
+// (например: «Отчеты.АнализДоступностиТоваровНаСкладах» → «Отчёт.АнализДоступностиТоваровНаСкладах»).
+func нормализоватьКлюч(ключ string) string {
+	k := strings.TrimSpace(ключ)
+	вид, остаток, ок := strings.Cut(k, ".")
+	if !ок {
+		return k
+	}
+	return нормализоватьВид(вид) + "." + остаток
+}
+
+// cfgObjectFind ищет объект по подстроке имени или синонима (без учёта регистра).
+// При заданном kind подстрока q может быть пустой — вернутся все объекты вида.
+func (г *Граф) cfgObjectFind(ctx context.Context, args map[string]any) (*mcp.ToolResult, error) {
+	q, _ := mcp.Args(args).String("q", "")
+	вид, _ := mcp.Args(args).String("kind", "")
+	вид = нормализоватьВид(вид)
+	if q == "" && вид == "" {
+		return mcp.ErrorResult("нужен q (подстрока имени/синонима) или kind (вид объекта)"), nil
+	}
+	limit, _ := mcp.Args(args).Int("limit", 20, 1, 200)
+
+	if q == "" {
+		return г.выполнить(шаг{"объекты", fmt.Sprintf(
+			"SELECT key, type, name, syn, in_count, out_count, modules, defined, calls "+
+				"FROM cfg_object WHERE type = %s ORDER BY calls DESC, name LIMIT %d",
+			кавычка(вид), limit)}), nil
+	}
+
+	var где string
+	if вид != "" {
+		где = " WHERE type = " + кавычка(вид)
+	}
+	var все []struct {
+		Key      string `json:"key"`
+		Type     string `json:"type"`
+		Name     string `json:"name"`
+		Syn      string `json:"syn"`
+		InCount  int    `json:"in_count"`
+		OutCount int    `json:"out_count"`
+		Modules  int    `json:"modules"`
+		Defined  int    `json:"defined"`
+		Calls    int    `json:"calls"`
+	}
+	if err := г.к.Значение(
+		"SELECT key, type, name, syn, in_count, out_count, modules, defined, calls FROM cfg_object"+где,
+		&все); err != nil {
+		return mcp.ErrorResult("поиск объектов: %v", err), nil
+	}
+	type совпадение struct {
+		Score    int    `json:"score"`
+		Key      string `json:"key"`
+		Type     string `json:"type"`
+		Name     string `json:"name"`
+		Syn      string `json:"syn,omitempty"`
+		InCount  int    `json:"in_count"`
+		OutCount int    `json:"out_count"`
+		Modules  int    `json:"modules"`
+		Defined  int    `json:"defined"`
+		Calls    int    `json:"calls"`
+	}
+	найдено := make([]совпадение, 0, limit)
+	for _, о := range все {
+		sc := textproc.ОценкаСовпадения(q, о.Key, о.Name, о.Syn)
+		if sc <= 0 {
+			continue
+		}
+		найдено = append(найдено, совпадение{
+			Score: sc, Key: о.Key, Type: о.Type, Name: о.Name, Syn: о.Syn,
+			InCount: о.InCount, OutCount: о.OutCount, Modules: о.Modules,
+			Defined: о.Defined, Calls: о.Calls,
+		})
+	}
+	сортировка.Slice(найдено, func(i, j int) bool {
+		if найдено[i].Score != найдено[j].Score {
+			return найдено[i].Score > найдено[j].Score
+		}
+		if найдено[i].Calls != найдено[j].Calls {
+			return найдено[i].Calls > найдено[j].Calls
+		}
+		return найдено[i].Name < найдено[j].Name
+	})
+	if len(найдено) > limit {
+		найдено = найдено[:limit]
+	}
+	b, _ := json.MarshalIndent(найдено, "", "  ")
+	return mcp.TextResult(fmt.Sprintf("### объекты (%d)\n%s", len(найдено), b)), nil
+}
+
+// cfgObjectCard отдаёт объект и его связи в обе стороны (cfg_ref, cfg_use и запросы).
 func (г *Граф) cfgObjectCard(ctx context.Context, args map[string]any) (*mcp.ToolResult, error) {
 	key, err := mcp.Args(args).String("key", "")
 	if err != nil || key == "" {
 		return mcp.ErrorResult("key обязателен: например Документ.ЗаказПокупателя"), nil
 	}
+	key = нормализоватьКлюч(key)
 	limit, _ := mcp.Args(args).Int("limit", 40, 1, 500)
 	через, _ := mcp.Args(args).String("via", "")
-
-	отбор := ""
-	if через != "" {
-		отбор = " AND via = " + кавычка(через)
-	}
 	куда := запись("cfg_object", key)
 
-	return г.выполнить(
-		шаг{"объект", fmt.Sprintf(
+	шаги := []шаг{
+		{"объект", fmt.Sprintf(
 			"SELECT key, type, name, syn, in_count, out_count, defined, calls "+
 				"FROM cfg_object WHERE key = %s", кавычка(key))},
-		шаг{"кто ссылается на объект", fmt.Sprintf(
-			"SELECT in.key AS owner, via, name AS member FROM cfg_ref "+
-				"WHERE out = %s%s ORDER BY owner, via LIMIT %d", куда, отбор, limit)},
-		шаг{"на кого ссылается объект", fmt.Sprintf(
-			"SELECT out.key AS target, via, name AS member FROM cfg_ref "+
-				"WHERE in = %s%s ORDER BY target, via LIMIT %d", куда, отбор, limit)},
-	), nil
+	}
+
+	нижVia := strings.ToLower(strings.TrimSpace(через))
+	толькоВызовы := нижVia == "вызов" || нижVia == "use"
+
+	if !толькоВызовы {
+		отбор := ""
+		if через != "" {
+			отбор = " AND via = " + кавычка(через)
+		}
+		шаги = append(шаги,
+			шаг{"кто ссылается на объект (cfg_ref)", fmt.Sprintf(
+				"SELECT in.key AS owner, via, name AS member FROM cfg_ref "+
+					"WHERE out = %s%s ORDER BY owner, via LIMIT %d", куда, отбор, limit)},
+			шаг{"на кого ссылается объект (cfg_ref)", fmt.Sprintf(
+				"SELECT out.key AS target, via, name AS member FROM cfg_ref "+
+					"WHERE in = %s%s ORDER BY target, via LIMIT %d", куда, отбор, limit)},
+		)
+	}
+
+	if через == "" || толькоВызовы {
+		шаги = append(шаги,
+			шаг{"кто вызывает код объекта (cfg_use)", fmt.Sprintf(
+				"SELECT in.key AS caller, via, places FROM cfg_use "+
+					"WHERE out = %s ORDER BY places DESC, caller LIMIT %d", куда, limit)},
+			шаг{"кого вызывает объект (cfg_use)", fmt.Sprintf(
+				"SELECT out.key AS callee, via, places FROM cfg_use "+
+					"WHERE in = %s ORDER BY places DESC, callee LIMIT %d", куда, limit)},
+		)
+	}
+
+	рез := г.выполнить(шаги...)
+	if через != "" || рез.IsError || len(рез.Content) == 0 {
+		return рез, nil
+	}
+	var доп []string
+	if читает := г.чтоЧитаетОбъектЗапросами(key, limit); len(читает) > 0 {
+		b, _ := json.MarshalIndent(читает, "", "  ")
+		доп = append(доп, fmt.Sprintf("### что читает объект запросами (cfg_query_text)\n%s", b))
+	}
+	if читатели := г.ктоЧитаетОбъектЗапросами(key, limit); len(читатели) > 0 {
+		b, _ := json.MarshalIndent(читатели, "", "  ")
+		доп = append(доп, fmt.Sprintf("### кто читает объект запросами (cfg_query_text)\n%s", b))
+	}
+	if len(доп) > 0 {
+		рез.Content[0].Text = рез.Content[0].Text + "\n\n" + strings.Join(доп, "\n\n")
+	}
+	return рез, nil
 }
 
-// cfgMethodFind ищет метод по подстроке имени.
+// cfgMethodFind ищет метод по подстроке имени (без учёта регистра).
 func (г *Граф) cfgMethodFind(ctx context.Context, args map[string]any) (*mcp.ToolResult, error) {
 	q, err := mcp.Args(args).String("q", "")
 	if err != nil || q == "" {
 		return mcp.ErrorResult("q обязателен: подстрока имени метода"), nil
 	}
 	limit, _ := mcp.Args(args).Int("limit", 20, 1, 200)
+	var условия []string
+	условия = append(условия, fmt.Sprintf("string::contains(string::lowercase(name), %s)", кавычка(strings.ToLower(q))))
+	for _, w := range strings.Fields(q) {
+		for _, v := range textproc.ВариантыСлова(w) {
+			if len([]rune(v)) < 4 || strings.EqualFold(v, q) {
+				continue
+			}
+			условия = append(условия, fmt.Sprintf("string::contains(string::lowercase(name), %s)", кавычка(v)))
+			if len(условия) >= 6 {
+				break
+			}
+		}
+		if len(условия) >= 6 {
+			break
+		}
+	}
 	return г.выполнить(шаг{"методы", fmt.Sprintf(
 		"SELECT name, kind, builtin, calls, declared FROM cfg_method "+
-			"WHERE name CONTAINS %s ORDER BY calls DESC, name LIMIT %d", кавычка(q), limit)}), nil
+			"WHERE %s ORDER BY calls DESC, name LIMIT %d",
+		strings.Join(условия, " OR "), limit)}), nil
 }
 
 // cfgMethodCard отдаёт объявления метода и модули, из которых его вызывают.
@@ -483,22 +787,47 @@ func (г *Граф) cfgMethodCard(ctx context.Context, args map[string]any) (*mc
 	), nil
 }
 
-// cfgMethodNeighbors отдаёт вызывающих и вызываемых.
+// cfgMethodNeighbors отдаёт вызывающих и вызываемых с опциональным фильтром по объекту/модулю.
 func (г *Граф) cfgMethodNeighbors(ctx context.Context, args map[string]any) (*mcp.ToolResult, error) {
 	name, err := mcp.Args(args).String("name", "")
 	if err != nil || name == "" {
 		return mcp.ErrorResult("name обязателен: имя метода"), nil
 	}
+	объект, _ := mcp.Args(args).String("object", "")
+	объект = нормализоватьКлюч(объект)
+	модуль, _ := mcp.Args(args).String("module", "")
 	limit, _ := mcp.Args(args).Int("limit", 30, 1, 500)
 	куда := запись("cfg_method", name)
+
+	фильтрМодуля := ""
+	switch {
+	case модуль != "":
+		фильтрМодуля = " AND module = " + запись("cfg_module", модуль)
+	case объект != "":
+		var пути []struct {
+			Path string `json:"path"`
+		}
+		if err := г.к.Значение(fmt.Sprintf(
+			"SELECT path FROM cfg_module WHERE owner = %s", запись("cfg_object", объект)), &пути); err != nil {
+			return mcp.ErrorResult("поиск модулей объекта %s: %v", объект, err), nil
+		}
+		if len(пути) == 0 {
+			return mcp.TextResult(fmt.Sprintf("у объекта %s нет модулей", объект)), nil
+		}
+		условия := make([]string, 0, len(пути))
+		for _, п := range пути {
+			условия = append(условия, "module = "+запись("cfg_module", п.Path))
+		}
+		фильтрМодуля = " AND (" + strings.Join(условия, " OR ") + ")"
+	}
 
 	return г.выполнить(
 		шаг{"метод вызывает (исходящие рёбра)", fmt.Sprintf(
 			"SELECT out.name AS peer, count() AS edges FROM cfg_call "+
-				"WHERE in = %s GROUP BY peer ORDER BY edges DESC LIMIT %d", куда, limit)},
+				"WHERE in = %s%s GROUP BY peer ORDER BY edges DESC LIMIT %d", куда, фильтрМодуля, limit)},
 		шаг{"метод вызывается (входящие рёбра)", fmt.Sprintf(
 			"SELECT in.name AS peer, count() AS edges FROM cfg_call "+
-				"WHERE out = %s GROUP BY peer ORDER BY edges DESC LIMIT %d", куда, limit)},
+				"WHERE out = %s%s GROUP BY peer ORDER BY edges DESC LIMIT %d", куда, фильтрМодуля, limit)},
 	), nil
 }
 
@@ -541,6 +870,10 @@ func (г *Граф) cfgMethodUsage(ctx context.Context, args map[string]any) (*m
 			"SELECT module.owner.key AS object, count() AS places "+
 				"FROM cfg_call WHERE out = %s AND module.owner != NONE "+
 				"GROUP BY object ORDER BY places DESC LIMIT %d", куда, limit)},
+		шаг{"привязано к событиям и командам форм (cfg_form_event)", fmt.Sprintf(
+			"SELECT object.key AS object, form, kind, element, event, module "+
+				"FROM cfg_form_event WHERE handler = %s ORDER BY object, form, element LIMIT %d",
+			кавычка(имя), limit)},
 		шаг{"это метод платформы или код конфигурации", fmt.Sprintf(
 			"SELECT name, builtin, calls, declared FROM cfg_method WHERE name = %s",
 			кавычка(имя))},
@@ -553,6 +886,7 @@ func (г *Граф) cfgObjectModules(ctx context.Context, args map[string]any) (
 	if err != nil || key == "" {
 		return mcp.ErrorResult("key обязателен: например Документ.ЗаказПокупателя"), nil
 	}
+	key = нормализоватьКлюч(key)
 	куда := запись("cfg_object", key)
 	return г.выполнить(шаг{"модули", fmt.Sprintf(
 		"SELECT path, kind, name, hash FROM cfg_module WHERE owner = %s "+
@@ -561,10 +895,12 @@ func (г *Граф) cfgObjectModules(ctx context.Context, args map[string]any) (
 
 // ребро — одна связь в графе зависимостей.
 type ребро struct {
-	От    string `json:"from"`
-	Куда  string `json:"to"`
-	Через string `json:"via"`
-	Вид   string `json:"kind"` // ref | use
+	От     string `json:"from"`
+	Куда   string `json:"to"`
+	Через  string `json:"via"`
+	Имя    string `json:"name,omitempty"`
+	Места  int    `json:"places,omitempty"`
+	Вид    string `json:"kind"` // ref | use
 }
 
 // cfgObjectGraph обходит граф от объекта на заданную глубину.
@@ -581,90 +917,119 @@ func (г *Граф) cfgObjectGraph(ctx context.Context, args map[string]any) (*m
 	if err != nil || key == "" {
 		return mcp.ErrorResult("key обязателен: например Документ.ЗаказПокупателя"), nil
 	}
+	key = нормализоватьКлюч(key)
 	глубина, _ := mcp.Args(args).Int("depth", 2, 1, 3)
 	направление, _ := mcp.Args(args).String("direction", "both")
 	вид, _ := mcp.Args(args).String("kind", "")
+	максРёбер, _ := mcp.Args(args).Int("max_edges", 200, 1, 1000)
 
 	посещено := map[string]bool{key: true}
 	узлы := []string{key}
 	var рёбра []ребро
 	фронт := []string{key}
+	обрезан := false
 
-	for шаг := 0; шаг < глубина && len(фронт) > 0; шаг++ {
+	добавитьРёбра := func(кандидаты []ребро) {
+		for _, р := range кандидаты {
+			if len(рёбра) >= максРёбер {
+				обрезан = true
+				return
+			}
+			рёбра = append(рёбра, р)
+		}
+	}
+
+	for шаг := 0; шаг < глубина && len(фронт) > 0 && !обрезан; шаг++ {
 		// Формируем условие OR по записям фронта: SurrealDB плохо оптимизирует
 		// IN [список], а OR по индексу in/out работает быстро (проверено:
 		// 2-шаговый обход 65 с → 0.5 с).
-		записи := make([]string, 0, len(фронт))
+		условияIn := make([]string, 0, len(фронт))
+		условияOut := make([]string, 0, len(фронт))
 		for _, к := range фронт {
-			записи = append(записи, запись("cfg_object", к))
+			rec := запись("cfg_object", к)
+			условияIn = append(условияIn, "in = "+rec)
+			условияOut = append(условияOut, "out = "+rec)
 		}
-		условие := strings.Join(записи, " OR in = ")
-		условиеIn := "in = " + условие
-		условиеOut := "out = " + условие
+		условиеIn := strings.Join(условияIn, " OR ")
+		условиеOut := strings.Join(условияOut, " OR ")
 
-		var найдено []ребро
-		if вид != "use" && (направление == "both" || направление == "out") {
+		до := len(рёбра)
+		if вид != "use" && (направление == "both" || направление == "out") && !обрезан {
 			var строки []struct {
 				От    string `json:"from"`
 				Куда  string `json:"to"`
 				Через string `json:"via"`
+				Имя   string `json:"name"`
 			}
 			if err := г.к.Значение(fmt.Sprintf(
-				"SELECT in.key AS from, out.key AS to, via FROM cfg_ref WHERE %s", условиеIn), &строки); err != nil {
-				return nil, err
+				"SELECT in.key AS from, out.key AS to, via, name FROM cfg_ref WHERE %s LIMIT %d",
+				условиеIn, максРёбер), &строки); err != nil {
+				return mcp.ErrorResult("обход cfg_ref (out): %v", err), nil
 			}
+			var буф []ребро
 			for _, с := range строки {
-				найдено = append(найдено, ребро{От: с.От, Куда: с.Куда, Через: с.Через, Вид: "ref"})
+				буф = append(буф, ребро{От: с.От, Куда: с.Куда, Через: с.Через, Имя: с.Имя, Вид: "ref"})
 			}
+			добавитьРёбра(буф)
 		}
-		if вид != "use" && (направление == "both" || направление == "in") {
+		if вид != "use" && (направление == "both" || направление == "in") && !обрезан {
 			var строки []struct {
 				От    string `json:"from"`
 				Куда  string `json:"to"`
 				Через string `json:"via"`
+				Имя   string `json:"name"`
 			}
 			if err := г.к.Значение(fmt.Sprintf(
-				"SELECT in.key AS from, out.key AS to, via FROM cfg_ref WHERE %s", условиеOut), &строки); err != nil {
-				return nil, err
+				"SELECT in.key AS from, out.key AS to, via, name FROM cfg_ref WHERE %s LIMIT %d",
+				условиеOut, максРёбер), &строки); err != nil {
+				return mcp.ErrorResult("обход cfg_ref (in): %v", err), nil
 			}
+			var буф []ребро
 			for _, с := range строки {
-				найдено = append(найдено, ребро{От: с.От, Куда: с.Куда, Через: с.Через, Вид: "ref"})
+				буф = append(буф, ребро{От: с.От, Куда: с.Куда, Через: с.Через, Имя: с.Имя, Вид: "ref"})
 			}
+			добавитьРёбра(буф)
 		}
-		if вид != "ref" && (направление == "both" || направление == "out") {
+		if вид != "ref" && (направление == "both" || направление == "out") && !обрезан {
 			var строки []struct {
 				От    string `json:"from"`
 				Куда  string `json:"to"`
 				Через string `json:"via"`
+				Места int    `json:"places"`
 			}
 			if err := г.к.Значение(fmt.Sprintf(
-				"SELECT in.key AS from, out.key AS to, via FROM cfg_use WHERE %s", условиеIn), &строки); err != nil {
-				return nil, err
+				"SELECT in.key AS from, out.key AS to, via, places FROM cfg_use WHERE %s LIMIT %d",
+				условиеIn, максРёбер), &строки); err != nil {
+				return mcp.ErrorResult("обход cfg_use (out): %v", err), nil
 			}
+			var буф []ребро
 			for _, с := range строки {
-				найдено = append(найдено, ребро{От: с.От, Куда: с.Куда, Через: с.Через, Вид: "use"})
+				буф = append(буф, ребро{От: с.От, Куда: с.Куда, Через: с.Через, Места: с.Места, Вид: "use"})
 			}
+			добавитьРёбра(буф)
 		}
-		if вид != "ref" && (направление == "both" || направление == "in") {
+		if вид != "ref" && (направление == "both" || направление == "in") && !обрезан {
 			var строки []struct {
 				От    string `json:"from"`
 				Куда  string `json:"to"`
 				Через string `json:"via"`
+				Места int    `json:"places"`
 			}
 			if err := г.к.Значение(fmt.Sprintf(
-				"SELECT in.key AS from, out.key AS to, via FROM cfg_use WHERE %s", условиеOut), &строки); err != nil {
-				return nil, err
+				"SELECT in.key AS from, out.key AS to, via, places FROM cfg_use WHERE %s LIMIT %d",
+				условиеOut, максРёбер), &строки); err != nil {
+				return mcp.ErrorResult("обход cfg_use (in): %v", err), nil
 			}
+			var буф []ребро
 			for _, с := range строки {
-				найдено = append(найдено, ребро{От: с.От, Куда: с.Куда, Через: с.Через, Вид: "use"})
+				буф = append(буф, ребро{От: с.От, Куда: с.Куда, Через: с.Через, Места: с.Места, Вид: "use"})
 			}
+			добавитьРёбра(буф)
 		}
 
-		рёбра = append(рёбра, найдено...)
-
-		// Собираем новые узлы для следующего уровня.
-		следующий := make([]string, 0, len(найдено))
-		for _, р := range найдено {
+		// Собираем новые узлы для следующего уровня из добавленных рёбер.
+		следующий := make([]string, 0, len(рёбра)-до)
+		for _, р := range рёбра[до:] {
 			for _, конец := range []string{р.От, р.Куда} {
 				if конец != "" && !посещено[конец] {
 					посещено[конец] = true
@@ -681,14 +1046,18 @@ func (г *Граф) cfgObjectGraph(ctx context.Context, args map[string]any) (*m
 	// подставлять готовые данные.
 	узлыJSON, err := json.MarshalIndent(узлы, "", "  ")
 	if err != nil {
-		return nil, err
+		return mcp.ErrorResult("сериализация узлов: %v", err), nil
 	}
 	рёбраJSON, err := json.MarshalIndent(рёбра, "", "  ")
 	if err != nil {
-		return nil, err
+		return mcp.ErrorResult("сериализация рёбер: %v", err), nil
 	}
-	итог := fmt.Sprintf("### узлы (%d)\n%s\n\n### рёбра (%d)\n%s",
-		len(узлы), узлыJSON, len(рёбра), рёбраJSON)
+	пометка := ""
+	if обрезан {
+		пометка = fmt.Sprintf(", обрезано по max_edges=%d", максРёбер)
+	}
+	итог := fmt.Sprintf("### узлы (%d)\n%s\n\n### рёбра (%d%s)\n%s",
+		len(узлы), узлыJSON, len(рёбра), пометка, рёбраJSON)
 	return mcp.TextResult(итог), nil
 }
 
@@ -701,6 +1070,7 @@ func (г *Граф) cfgObjectGraph(ctx context.Context, args map[string]any) (*m
 // его по памяти или лез в XML-выгрузку.
 func (г *Граф) cfgObjectMembers(ctx context.Context, args map[string]any) (*mcp.ToolResult, error) {
 	ключ, _ := mcp.Args(args).String("key", "")
+	ключ = нормализоватьКлюч(ключ)
 	член, _ := mcp.Args(args).String("member", "")
 	лимит, _ := mcp.Args(args).Int("limit", 50, 1, 500)
 
@@ -711,7 +1081,7 @@ func (г *Граф) cfgObjectMembers(ctx context.Context, args map[string]any) (
 
 	case ключ != "":
 		запись := запись("cfg_object", ключ)
-		return г.выполнить(
+		рез := г.выполнить(
 			шаг{"объект", "SELECT name, syn, type, modules, defined, calls " +
 				"FROM cfg_object WHERE id = " + запись},
 			шаг{"состав — реквизиты, измерения, ресурсы, табличные части, формы, " +
@@ -719,9 +1089,15 @@ func (г *Граф) cfgObjectMembers(ctx context.Context, args map[string]any) (
 				"SELECT kind, name, syn, type, comment FROM cfg_member "+
 					"WHERE object = %s ORDER BY kind, name", запись)},
 			шаг{"кто ссылается на объект", fmt.Sprintf(
-				"SELECT owner.key AS owner, member, via FROM cfg_ref WHERE out = %s LIMIT %d",
+				"SELECT in.key AS owner, name AS member, via FROM cfg_ref WHERE out = %s ORDER BY owner, via LIMIT %d",
 				запись, лимит)},
-		), nil
+		)
+		if !рез.IsError && len(рез.Content) > 0 {
+			if доп := г.форматироватьСтандартИВирт(ключ); len(доп) > 0 {
+				рез.Content[0].Text += "\n\n" + strings.Join(доп, "\n\n")
+			}
+		}
+		return рез, nil
 
 	case член != "":
 		// Поиск по имени идёт по индексу cfg_member_name, поэтому дешёвый.
@@ -862,11 +1238,11 @@ func запросПоиска(q, где, корпус string, лимит int) st
 	// есть и называется TempTablesManager. С ИЛИ лишнее слово расширяет выдачу,
 	// а не обнуляет её, и документы с несколькими совпавшими словами всё равно
 	// идут выше: BM25 складывает баллы по словам.
-	слова := strings.Fields(strings.ToLower(q))
-	if len(слова) > 8 {
-		// Больше восьми слов запрос раздувается быстрее, чем становится точнее.
-		слова = слова[:8]
+	сырыеСлова := strings.Fields(strings.ToLower(q))
+	if len(сырыеСлова) > 8 {
+		сырыеСлова = сырыеСлова[:8]
 	}
+	слова := расширитьСловаПоиска(сырыеСлова, 12)
 	условие := make([]string, 0, len(слова)*len(поля))
 	for _, слово := range слова {
 		дляСлова := make([]string, 0, len(поля))
@@ -1103,7 +1479,8 @@ func (г *Граф) cfgMethodSearch(ctx context.Context, args map[string]any) (*
 	if err != nil {
 		// Fallback: если полнотекстовый поиск не работает, используем CONTAINS
 		условие = fmt.Sprintf(
-			"SELECT name, body FROM cfg_method WHERE body CONTAINS %s LIMIT %d", кавычка(q), limit)
+			"SELECT name, body FROM cfg_method WHERE string::contains(string::lowercase(body), %s) LIMIT %d",
+			кавычка(strings.ToLower(q)), limit)
 		ответы, err = г.к.Выполнить(условие)
 		if err != nil {
 			return mcp.ErrorResult("запрос не выполнен: %v", err), nil
@@ -1121,78 +1498,138 @@ func (г *Граф) cfgMethodSearch(ctx context.Context, args map[string]any) (*
 		return mcp.TextResult(fmt.Sprintf("Методов, содержащих %q, не найдено.", q)), nil
 	}
 
+	// Подтягиваем места объявлений (объект, модуль, строка) для найденных методов.
+	местаПоИмени := map[string][]string{}
+	фильтры := make([]string, 0, len(методы))
+	for _, м := range методы {
+		фильтры = append(фильтры, "method = "+запись("cfg_method", м.Name))
+	}
+	var объявления []struct {
+		Method string `json:"name"`
+		Object string `json:"object"`
+		Path   string `json:"path"`
+		Line   int    `json:"line"`
+	}
+	if err := г.к.Значение(fmt.Sprintf(
+		"SELECT method.name AS name, module.owner.key AS object, module.path AS path, line "+
+			"FROM cfg_declaration WHERE %s ORDER BY path, line", strings.Join(фильтры, " OR ")),
+		&объявления); err == nil {
+		for _, о := range объявления {
+			метка := fmt.Sprintf("%s:%d", о.Path, о.Line)
+			if о.Object != "" {
+				метка = о.Object + " (" + метка + ")"
+			}
+			местаПоИмени[о.Method] = append(местаПоИмени[о.Method], метка)
+		}
+	}
+
 	var куски []string
 	for _, м := range методы {
-		фрагмент := м.Body
-		if len(фрагмент) > 300 {
-			фрагмент = фрагмент[:300] + "..."
+		фрагмент := обрезатьРуны(м.Body, 300)
+		заголовок := "### " + м.Name
+		if где := местаПоИмени[м.Name]; len(где) > 0 {
+			if len(где) > 5 {
+				где = append(где[:5], fmt.Sprintf("...и ещё %d", len(где)-5))
+			}
+			заголовок += "\nОбъявлен: " + strings.Join(где, "; ")
 		}
-		куски = append(куски, fmt.Sprintf("### %s\n%s", м.Name, фрагмент))
+		куски = append(куски, заголовок+"\n"+фрагмент)
 	}
 	return mcp.TextResult(strings.Join(куски, "\n\n")), nil
 }
 
+// обрезатьРуны безопасно обрезает строку по числу символов, не разрывая UTF-8.
+func обрезатьРуны(s string, max int) string {
+	руны := []rune(s)
+	if len(руны) <= max {
+		return s
+	}
+	return string(руны[:max]) + "..."
+}
+
 // cfgMethodSource достаёт текст метода.
 //
-// Сначала ищет тело в базе (поле body в cfg_method, заполняется при ingest).
-// Если тело есть — возвращает его без обращения к файловой системе.
-// Если нет (база старая или метод не загружен) — читает файл с диска.
+// Если задан каталог выгрузки (-cfg), сначала читает реальный исходник с диска
+// по объявлениям из cfg_declaration (с комментариями, строковыми литералами,
+// путями модулей и номерами строк), с опциональным фильтром object / module.
+// Поле cfg_method.body используется как запасной вариант без -cfg (или если
+// файл не найден на диске).
 func (г *Граф) cfgMethodSource(ctx context.Context, args map[string]any) (*mcp.ToolResult, error) {
 	name, err := mcp.Args(args).String("name", "")
 	if err != nil || name == "" {
 		return mcp.ErrorResult("name обязателен: имя метода"), nil
 	}
-
-	// Попытка 1: тело из базы.
-	куда := запись("cfg_method", name)
-	ответы, err := г.к.Выполнить(fmt.Sprintf(
-		"SELECT body FROM cfg_method WHERE id = %s", куда))
-	if err == nil && len(ответы) > 0 {
-		var строки []struct {
-			Body string `json:"body"`
-		}
-		if json.Unmarshal(ответы[0].Result, &строки) == nil && len(строки) > 0 && строки[0].Body != "" {
-			return mcp.TextResult(fmt.Sprintf("### %s\n\n%s", name, строки[0].Body)), nil
-		}
-	}
-
-	// Попытка 2: чтение с диска (старый путь).
-	if г.корень == "" {
-		return mcp.ErrorResult(
-			"Тело метода %s не найдено в базе, а сервер запущен без каталога " +
-				"выгрузки. Перезапустите с -cfg <каталог> или перезагрузите базу (ingest).", name), nil
-	}
+	объект, _ := mcp.Args(args).String("object", "")
+	объект = нормализоватьКлюч(объект)
+	модуль, _ := mcp.Args(args).String("module", "")
 	around, _ := mcp.Args(args).Int("around", 40, 0, 400)
+	куда := запись("cfg_method", name)
 
-	ответы2, err := г.к.Выполнить(fmt.Sprintf(
-		"SELECT module, line FROM cfg_declaration WHERE method = %s ORDER BY module, line", куда))
-	if err != nil {
-		return mcp.ErrorResult("запрос не выполнен: %v", err), nil
-	}
-	var места []struct {
-		Module string `json:"module"`
-		Line   int    `json:"line"`
-	}
-	if len(ответы2) > 0 {
-		_ = json.Unmarshal(ответы2[0].Result, &места)
-	}
-	if len(места) == 0 {
-		return mcp.TextResult(fmt.Sprintf(
-			"Метод %s не объявлен ни в одном модуле конфигурации — "+
-				"похоже, это метод платформы, тела у него нет.", name)), nil
-	}
-
-	var куски []string
-	for _, м := range места {
-		путь := путьМодуля(м.Module)
-		данные, err := os.ReadFile(filepath.Join(г.корень, filepath.FromSlash(путь)))
-		if err != nil {
-			куски = append(куски, fmt.Sprintf("%s:%d — файл не прочитан: %v", путь, м.Line, err))
-			continue
+	// Если переданы object/module или задан каталог выгрузки — читаем с диска.
+	if г.корень != "" || объект != "" || модуль != "" {
+		где := []string{"method = " + куда}
+		if модуль != "" {
+			где = append(где, "module = "+запись("cfg_module", модуль))
+		} else if объект != "" {
+			где = append(где, "module.owner = "+запись("cfg_object", объект))
 		}
-		куски = append(куски, вырезать(string(данные), м.Line, around, путь))
+		var места []struct {
+			Module string `json:"path"`
+			Object string `json:"object"`
+			Line   int    `json:"line"`
+		}
+		if err := г.к.Значение(fmt.Sprintf(
+			"SELECT module.path AS path, module.owner.key AS object, line "+
+				"FROM cfg_declaration WHERE %s ORDER BY path, line", strings.Join(где, " AND ")),
+			&места); err != nil {
+			return mcp.ErrorResult("запрос не выполнен: %v", err), nil
+		}
+		if len(места) == 0 {
+			if объект != "" || модуль != "" {
+				return mcp.TextResult(fmt.Sprintf(
+					"Метод %s не объявлен в указанном объекте/модуле.", name)), nil
+			}
+			return mcp.TextResult(fmt.Sprintf(
+				"Метод %s не объявлен ни в одном модуле конфигурации — "+
+					"похоже, это метод платформы, тела у него нет.", name)), nil
+		}
+
+		if г.корень != "" {
+			var куски []string
+			for _, м := range места {
+				исх, err := cfgdump.ПрочитатьИсходникМодуля(filepath.Join(г.корень, filepath.FromSlash(м.Module)))
+				if err != nil || исх == "" {
+					if err != nil {
+						куски = append(куски, fmt.Sprintf("%s:%d — файл не прочитан: %v", м.Module, м.Line, err))
+					} else {
+						куски = append(куски, fmt.Sprintf("%s:%d — исходный код модуля пуст", м.Module, м.Line))
+					}
+					continue
+				}
+				куски = append(куски, вырезатьМетод(исх, м.Line, around, м.Module))
+			}
+			return mcp.TextResult(strings.Join(куски, "\n\n---\n\n")), nil
+		}
 	}
-	return mcp.TextResult(strings.Join(куски, "\n\n---\n\n")), nil
+
+	// Запасной путь: очищенное тело из базы (когда -cfg не задан).
+	var строки []struct {
+		Body     string `json:"body"`
+		Declared int    `json:"declared"`
+	}
+	if err := г.к.Значение(fmt.Sprintf(
+		"SELECT body, declared FROM cfg_method WHERE id = %s", куда), &строки); err == nil &&
+		len(строки) > 0 && строки[0].Body != "" {
+		предупр := ""
+		if строки[0].Declared > 1 {
+			предупр = fmt.Sprintf("\n> ВНИМАНИЕ: метод объявлен в %d модулях; в базе хранится очищенное тело только первого из них (задайте -cfg для чтения с диска).\n",
+				строки[0].Declared)
+		}
+		return mcp.TextResult(fmt.Sprintf("### %s%s\n\n%s", name, предупр, строки[0].Body)), nil
+	}
+
+	return mcp.ErrorResult(
+		"Тело метода %s недоступно: сервер запущен без -cfg, а в базе поле body пустое.", name), nil
 }
 
 // путьМодуля снимает обёртку записи с идентификатора модуля:
@@ -1200,6 +1637,67 @@ func (г *Граф) cfgMethodSource(ctx context.Context, args map[string]any) (*
 func путьМодуля(ид string) string {
 	ст := strings.TrimPrefix(ид, "cfg_module:")
 	return strings.Trim(ст, "`")
+}
+
+// вырезатьМетод выделяет тело метода от строки объявления до КонецПроцедуры /
+// КонецФункции (захватывая до 2 строк перед объявлением для директив/комментариев).
+// При around > 0 ограничивает длину вывода (минимум 120 строк), чтобы крупные
+// обработчики не переполняли контекст; при around == 0 отдаёт метод целиком.
+func вырезатьМетод(src string, строка, around int, модуль string) string {
+	норм := strings.ReplaceAll(src, "\r\n", "\n")
+	строки := strings.Split(норм, "\n")
+	if строка < 1 || строка > len(строки) {
+		return fmt.Sprintf("%s: строка %d за пределами модуля (%d строк)",
+			модуль, строка, len(строки))
+	}
+
+	начало := строка - 1 - 2
+	if начало < 0 {
+		начало = 0
+	}
+	конец := len(строки)
+	нашёлКонец := false
+	for i := строка; i < len(строки); i++ {
+		тримм := strings.ToLower(strings.TrimSpace(строки[i]))
+		if тримм == "конецпроцедуры" || тримм == "конецфункции" ||
+			strings.HasPrefix(тримм, "конецпроцедуры ") ||
+			strings.HasPrefix(тримм, "конецфункции ") ||
+			strings.HasPrefix(тримм, "конецпроцедуры;") ||
+			strings.HasPrefix(тримм, "конецфункции;") ||
+			strings.HasPrefix(тримм, "конецпроцедуры/") ||
+			strings.HasPrefix(тримм, "конецфункции/") {
+			конец = i + 1
+			нашёлКонец = true
+			break
+		}
+	}
+	if !нашёлКонец {
+		return вырезать(норм, строка, around, модуль)
+	}
+	обрезан := false
+	if around > 0 {
+		лимит := around * 3
+		if лимит < 120 {
+			лимит = 120
+		}
+		if конец-начало > лимит {
+			конец = начало + лимит
+			обрезан = true
+		}
+	}
+	var b strings.Builder
+	fmt.Fprintf(&b, "%s (строки %d–%d)\n", модуль, начало+1, конец)
+	for i := начало; i < конец; i++ {
+		маркер := "   "
+		if i == строка-1 {
+			маркер = " → "
+		}
+		fmt.Fprintf(&b, "%s%5d  %s\n", маркер, i+1, строки[i])
+	}
+	if обрезан {
+		fmt.Fprintf(&b, "... (обрезано по лимиту; передайте around=0 для полного тела)\n")
+	}
+	return b.String()
 }
 
 // вырезать достаёт фрагмент вокруг строки объявления.

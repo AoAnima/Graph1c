@@ -209,6 +209,8 @@ func удалитьОтсутствующиеОбъекты(к *store.Клиен
 		{"cfg_ref", "in IN $keys OR out IN $keys"},
 		{"cfg_use", "in IN $keys OR out IN $keys"},
 		{"cfg_member", "object IN $keys"},
+		{"cfg_form_event", "object IN $keys"},
+		{"cfg_right", "role IN $keys"},
 	}
 	for i := 0; i < len(лишние); i += 100 {
 		конец := i + 100
@@ -225,7 +227,7 @@ func удалитьОтсутствующиеОбъекты(к *store.Клиен
 		}
 		for _, т := range чистим {
 			куда := список
-			if т.таблица == "cfg_member" {
+			if т.таблица == "cfg_member" || т.таблица == "cfg_form_event" || т.таблица == "cfg_right" {
 				куда = списокЗаписей
 			}
 			запрос := fmt.Sprintf("DELETE %s WHERE %s;", т.таблица,
