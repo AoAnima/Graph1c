@@ -1,7 +1,8 @@
-# Graph1c v2: единый бинарь graph1c-runner.
-# По умолчанию: собрать runner.
+# Graph1c v2: единый бинарь graph1c-runner + stdio-обёртка для MCP-клиентов.
+# По умолчанию: собрать runner и wrapper.
 
 BINARY = bin/graph1c-runner.exe
+STDIO  = bin/graph1c-mcp-stdio.exe
 ADDR   = 127.0.0.1:8000
 USER   = root
 PASS   = root
@@ -18,18 +19,17 @@ all: build
 
 build:
 	go build -o $(BINARY) ./cmd/graph1c-runner
+	go build -o $(STDIO) ./cmd/graph1c-mcp-stdio
 
-# Запуск панели + MCP + автостарт SurrealDB (основной режим)
+# Запуск сервиса: SurrealDB + web-панель + MCP HTTP endpoint (один бинарь, без режимов)
 run: build
-	$(BINARY) serve -addr $(ADDR) -user $(USER) -pass $(PASS) -ns $(NS) -db $(DBNAME) \
-		-listen $(LISTEN) -web web -cfg "$(CFG)" -db-bin "$(DBBIN)" -db-data "$(DBDATA)"
+	$(BINARY)
 
 serve: run
 
-# Только MCP stdio (для настройки MCP-клиента вручную)
+# Stdio-обёртка MCP для клиентов (OpenCode/Antigravity). Требует запущенный runner.
 mcp: build
-	$(BINARY) mcp -addr $(ADDR) -user $(USER) -pass $(PASS) -ns $(NS) -db $(DBNAME) \
-		-cfg "$(CFG)" -db-bin "$(DBBIN)" -db-data "$(DBDATA)"
+	$(STDIO) -url http://$(LISTEN)/mcp
 
 apply-schema: build
 	$(BINARY) apply-schema -addr $(ADDR) -user $(USER) -pass $(PASS) -ns $(NS) -db $(DBNAME)
@@ -62,4 +62,4 @@ test:
 	go test ./...
 
 clean:
-	rm -f $(BINARY)
+	rm -f $(BINARY) $(STDIO)
