@@ -160,6 +160,9 @@ type Панель struct {
 	частоты      map[string]int
 	объявленияПо map[string][]объявлениеВсе
 	вызовыПо     map[string][]вызовПо
+
+	// обработчикMCP обслуживает MCP endpoint (/mcp) для агентов.
+	обработчикMCP http.Handler
 }
 
 // Соединение — параметры доступа к базе. Панель держит их, чтобы операции
@@ -320,6 +323,11 @@ func (п *Панель) загрузитьГраф() error {
 	return nil
 }
 
+// УстановитьMCP подключает HTTP-обработчик MCP протокола (endpoint /mcp).
+func (п *Панель) УстановитьMCP(обработчик http.Handler) {
+	п.обработчикMCP = обработчик
+}
+
 // Обработчик собирает HTTP-маршруты.
 func (п *Панель) Обработчик() http.Handler {
 	м := http.NewServeMux()
@@ -327,6 +335,15 @@ func (п *Панель) Обработчик() http.Handler {
 	// Операции: список, запуск, журнал, остановка. Идут первыми, потому что
 	// раздел операций — то, за чем панель открывают чаще всего.
 	п.ручкиОпераций(м)
+
+	// MCP endpoint для агентов (HTTP transport протокола MCP).
+	м.HandleFunc("/mcp", func(w http.ResponseWriter, r *http.Request) {
+		if п.обработчикMCP == nil {
+			http.Error(w, "MCP endpoint не настроен", http.StatusServiceUnavailable)
+			return
+		}
+		п.обработчикMCP.ServeHTTP(w, r)
+	})
 
 	м.HandleFunc("/api/summary", func(w http.ResponseWriter, r *http.Request) {
 		отдать(w, п.сводка())
