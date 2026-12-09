@@ -32,6 +32,8 @@
 package rebuild
 
 import (
+	"crypto/sha256"
+	"encoding/hex"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -277,7 +279,8 @@ func ПутьСхемы() string {
 // которых в новой схеме уже нет. После правки схемы в таблице оставался хвост
 // от прежней версии, и загрузка падала на «Expected int but found NONE».
 func НакатитьСхему(к *store.Клиент, журнал func(string, ...any)) error {
-	данные, ошибка := os.ReadFile(ПутьСхемы())
+	путь := ПутьСхемы()
+	данные, ошибка := os.ReadFile(путь)
 	if ошибка != nil {
 		return fmt.Errorf("читаю schema.surql: %w", ошибка)
 	}
@@ -286,7 +289,66 @@ func НакатитьСхему(к *store.Клиент, журнал func(string
 		return fmt.Errorf("применение схемы: %w", ошибка)
 	}
 	журнал("схема применена: операторов %d", len(ответы))
+	хеш := ХешБайтовСхемы(данные)
+	if ошибка := ЗаписатьХешСхемы(к, хеш); ошибка != nil {
+		return fmt.Errorf("запись хеша схемы: %w", ошибка)
+	}
+	журнал("хеш схемы записан: %s", хеш)
 	return nil
+}
+
+// ХешСхемы возвращает SHA-256 эталонной схемы текущего бинаря/пакета.
+// Эталон — тот же файл schema.surql, который применяет НакатитьСхему.
+func ХешСхемы() (string, error) {
+	данные, ошибка := os.ReadFile(ПутьСхемы())
+	if ошибка != nil {
+		return "", fmt.Errorf("читаю schema.surql: %w", ошибка)
+	}
+	return ХешБайтовСхемы(данные), nil
+}
+
+// ХешБайтовСхемы считает SHA-256 hex от содержимого схемы.
+func ХешБайтовСхемы(данные []byte) string {
+	сумма := sha256.Sum256(данные)
+	return hex.EncodeToString(сумма[:])
+}
+
+// ЗаписатьХешСхемы сохраняет хеш применённой схемы в cfg_meta.
+func ЗаписатьХешСхемы(к *store.Клиент, хеш string) error {
+	запрос := fmt.Sprintf(
+		"UPSERT type::record('cfg_meta', 'schema_hash') SET k = 'schema_hash', v = %s; "+
+			"UPSERT type::record('cfg_meta', 'schema_applied_at') SET k = 'schema_applied_at', v = %s;",
+		store.Кавычка(хеш),
+		store.Кавычка(time.Now().UTC().Format(time.RFC3339)),
+	)
+	if _, ошибка := к.Выполнить(запрос); ошибка != nil {
+		return ошибка
+	}
+	return nil
+}
+
+// ПрочитатьХешСхемыИзБазы читает хеш схемы и время применения из cfg_meta.
+func ПрочитатьХешСхемыИзБазы(к *store.Клиент) (хеш string, применена string, ошибка error) {
+	var строки []struct {
+		К string `json:"k"`
+		В string `json:"v"`
+	}
+	ошибка = к.Значение(
+		"SELECT k, v FROM cfg_meta WHERE k IN ['schema_hash', 'schema_applied_at']",
+		&строки,
+	)
+	if ошибка != nil {
+		return "", "", ошибка
+	}
+	for _, строка := range строки {
+		switch строка.К {
+		case "schema_hash":
+			хеш = строка.В
+		case "schema_applied_at":
+			применена = строка.В
+		}
+	}
+	return хеш, применена, nil
 }
 
 // НакатитьСхемуЕслиНужно накатывает схему только когда её действительно не
@@ -345,8 +407,8 @@ const АнализаторСхемы = "graph1c_ru"
 // переопределяет, данные при этом остаются на месте.
 var таблицы = []string{
 	"cfg_call", "cfg_call_freq", "cfg_declaration", "cfg_method",
-	"cfg_module", "cfg_ref", "cfg_use", "cfg_member", "cfg_object",
-	"cfg_meta",
+	"cfg_module", "cfg_ref", "cfg_use", "cfg_member", "cfg_form_event",
+	"cfg_right", "cfg_object", "cfg_meta",
 }
 
 // справка — таблицы, которые живут своей жизнью и обслуживаются отдельно.
