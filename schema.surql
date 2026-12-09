@@ -143,6 +143,7 @@ DEFINE FIELD OVERWRITE help       ON cfg_method TYPE option<record<help_doc>> DE
 DEFINE FIELD OVERWRITE body       ON cfg_method TYPE string DEFAULT '';  -- тело метода (из очищенного BSL)
 DEFINE INDEX OVERWRITE cfg_method_name ON cfg_method FIELDS name UNIQUE;
 DEFINE INDEX OVERWRITE cfg_method_help ON cfg_method FIELDS help;
+DEFINE ANALYZER OVERWRITE graph1c_ru TOKENIZERS blank FILTERS lowercase;
 DEFINE INDEX OVERWRITE cfg_method_body_fts ON cfg_method FIELDS body
     FULLTEXT ANALYZER graph1c_ru BM25 HIGHLIGHTS;
 
