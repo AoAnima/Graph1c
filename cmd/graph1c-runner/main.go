@@ -53,12 +53,16 @@ func main() {
 		аргументы = os.Args[1:]
 	}
 	switch команда {
-	case "serve", "mcp":
-		// Один бинарь без режимов: DB + web-панель всегда.
-		// Если stdin — pipe (MCP-клиент), дополнительно обслуживаем MCP stdio.
-		// Если запуск ручной (консоль/двойной клик) — просто ждём Ctrl+C.
+	case "serve":
+		// Один бинарь без режимов: DB + web-панель + MCP HTTP endpoint.
 		запуститьServe(аргументы)
 		return
+	case "mcp":
+		// Совместимость: stdio-MCP для клиентов вынесен в graph1c-mcp-stdio.exe.
+		// Основной сервис предоставляет MCP по HTTP: http://127.0.0.1:8099/mcp
+		fmt.Fprintln(os.Stderr, "режим stdio MCP вынесен в graph1c-mcp-stdio.exe")
+		fmt.Fprintln(os.Stderr, "запустите graph1c-runner.exe (без аргументов) и используйте MCP endpoint: http://127.0.0.1:8099/mcp")
+		os.Exit(2)
 	}
 	// CLI-команды (ingest/update/rebuild/...)
 	флаги := flag.NewFlagSet(команда, flag.ExitOnError)
@@ -548,77 +552,9 @@ func запуститьServe(args []string) {
 		fatal(ошибка)
 	}
 
-	сервер := &http.Server{Addr: *listen, Handler: панель.Обработчик()}
-	контекст, стоп := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
-	defer стоп()
-
-	go func() {
-		fmt.Fprintf(os.Stderr, "веб-панель: http://%s\n", *listen)
-		if ошибка := сервер.ListenAndServe(); ошибка != nil && !errors.Is(ошибка, http.ErrServerClosed) {
-			log.Printf("веб-сервер: %v", ошибка)
-		}
-	}()
-
-	// Один бинарь: DB + web-панель всегда. MCP stdio включается автоматически,
-	// если процесс запущен MCP-клиентом (stdin = pipe). При ручном запуске —
-	// просто ждём Ctrl+C.
-	stdinPipe := false
-	if fi, err := os.Stdin.Stat(); err == nil {
-		stdinPipe = (fi.Mode() & os.ModeCharDevice) == 0
-	}
-	fmt.Fprintln(os.Stderr, "готово: панель открыта, SurrealDB подключена. Ctrl+C для остановки.")
-	if stdinPipe {
-		fmt.Fprintln(os.Stderr, "обнаружен MCP-клиент (stdin pipe): включаю MCP stdio")
-		запуститьMCPСервер(контекст, к, *cfg)
-	} else {
-		<-контекст.Done()
-	}
-
-	контекстОстановки, отмена := context.WithTimeout(context.Background(), 5*time.Second)
-	defer отмена()
-	_ = сервер.Shutdown(контекстОстановки)
-	_ = управляемая.Остановить()
-}
-
-// запуститьMCP запускает только MCP stdio режим.
-func запуститьMCP(args []string) {
-	fs := flag.NewFlagSet("mcp", flag.ExitOnError)
-	addr := fs.String("addr", "127.0.0.1:8000", "адрес SurrealDB")
-	user := fs.String("user", "root", "пользователь SurrealDB")
-	pass := fs.String("pass", "root", "пароль SurrealDB")
-	ns := fs.String("ns", "graph1c", "пространство")
-	db := fs.String("db", "graph1c", "база")
-	cfg := fs.String("cfg", "", "каталог XML-выгрузки конфигурации 1С")
-	dbBin := fs.String("db-bin", "", "путь к surreal.exe (пусто = авто-поиск в ./surrealdb)")
-	dbData := fs.String("db-data", "data/db", "каталог данных SurrealDB")
-	dbEngine := fs.String("db-engine", dbase.ДвижокПоУмолчанию, "движок хранилища: surrealkv или rocksdb")
-	dbLog := fs.String("db-log", "", "файл журнала SurrealDB")
-	_ = fs.Parse(args)
-
-	бинарь := *dbBin
-	if бинарь == "" {
-		if найденный, ошибка := dbase.НайтиБинарь("surrealdb"); ошибка == nil {
-			бинарь = найденный
-		}
-	}
-	_, адрес, ошибка := dbase.Запустить(dbase.Параметры{
-		Адрес: *addr, Бинарь: бинарь, Данные: *dbData,
-		Пользователь: *user, Пароль: *pass,
-		Движок: *dbEngine, Журнал: *dbLog,
-	})
-	if ошибка != nil {
-		fatal(ошибка)
-	}
-	к := store.Создать(адрес, *user, *pass, *ns, *db)
-	контекст, стоп := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
-	defer стоп()
-	запуститьMCPСервер(контекст, к, *cfg)
-}
-
-// запуститьMCPСервер обслуживает MCP stdio до завершения контекста.
-func запуститьMCPСервер(ctx context.Context, к *store.Клиент, cfg string) {
-	среда := tools.Новый(к, cfg)
-	сервер := &mcpserver.Server{
+	// MCP endpoint для агентов (HTTP transport) в том же сервисе.
+	средаMCP := tools.Новый(к, *cfg)
+	серверMCP := &mcpserver.Server{
 		Name:    "graph1c",
 		Title:   "Граф конфигурации 1С",
 		Version: "0.2.0",
@@ -626,12 +562,34 @@ func запуститьMCPСервер(ctx context.Context, к *store.Клиен
 			"модули, объявления и граф вызовов методов. Начинай с cfg_object_find, " +
 			"если известно имя объекта, и с cfg_method_find, если известно имя метода. " +
 			"Число мест вызова и место объявления метода даёт cfg_method_card.",
-		Tools: среда.Инструменты(),
+		Tools: средаMCP.Инструменты(),
 	}
-	if err := mcpserver.Serve(ctx, сервер, os.Stdin, os.Stdout); err != nil {
-		fmt.Fprintln(os.Stderr, "graph1c-runner mcp:", err)
+	контекст, стоп := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
+	defer стоп()
+	панель.УстановитьMCP(серверMCP.ОбработатьHTTP(контекст))
+
+	сервер := &http.Server{Addr: *listen, Handler: панель.Обработчик()}
+
+	go func() {
+		fmt.Fprintf(os.Stderr, "веб-панель: http://%s\n", *listen)
+		fmt.Fprintf(os.Stderr, "MCP endpoint: http://%s/mcp\n", *listen)
+		if ошибка := сервер.ListenAndServe(); ошибка != nil && !errors.Is(ошибка, http.ErrServerClosed) {
+			log.Printf("веб-сервер: %v", ошибка)
+		}
+	}()
+
+	// Один бинарь без режимов: DB + web-панель + MCP HTTP endpoint.
+	fmt.Fprintln(os.Stderr, "готово: сервис запущен (DB + web + MCP). Ctrl+C для остановки.")
+	<-контекст.Done()
+
+	контекстОстановки, отмена := context.WithTimeout(context.Background(), 5*time.Second)
+	defer отмена()
+	_ = сервер.Shutdown(контекстОстановки)
+	if управляемая != nil {
+		_ = управляемая.Остановить()
 	}
 }
+
 
 
 
