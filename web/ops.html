@@ -403,7 +403,30 @@ async function запуститьСинхронизацию1С() {
   const да = window.confirm("Запустить выгрузку конфигурации из 1С и обновление графа?\n\nСервер: " + сервер + "\nБаза: " + база);
   if (!да) return;
   const кнопка = document.getElementById("кнопка1С");
-  await запустить("sync-from-1c", кнопка);
+  кнопка.disabled = true;
+  сказать("запускаю выгрузку из 1С…", "обычно");
+  try {
+    const ответ = await запрос("/api/ops/run", {
+      method: "POST",
+      headers: {"Content-Type": "application/json"},
+      body: JSON.stringify(телоЗапросаОперации("sync-from-1c")),
+    });
+    if (!ответ.ok) {
+      const текстОшибки = ответ.error || "не запустилось";
+      сказать(текстОшибки, "плохо");
+      alert(текстОшибки);
+      кнопка.disabled = false;
+      return;
+    }
+    текущая = ответ.id;
+    имяЖурнала.textContent = "Журнал: sync-from-1c";
+    следить();
+  } catch (ошибка) {
+    const текстОшибки = ошибка.message || String(ошибка);
+    сказать(текстОшибки, "плохо");
+    alert(текстОшибки);
+    кнопка.disabled = false;
+  }
 }
 
 // следить опрашивает журнал, пока операция идёт. Прекращает сам: бесконечный
