@@ -13,7 +13,7 @@ CFG    ?=
 DBBIN  ?= surrealdb/surreal.exe
 DBDATA ?= data/db
 
-.PHONY: all build run serve mcp ingest update rebuild verify health apply-schema help-build guide-load queries-load test clean
+.PHONY: all build run serve mcp ingest update rebuild verify health apply-schema help-build guide-load queries-load test test-race check vet clean
 
 all: build
 
@@ -60,6 +60,17 @@ queries-load: build
 
 test:
 	go test ./...
+
+vet:
+	go vet ./...
+
+# -race требует cgo и C-компилятор. На Windows это mingw-w64 (gcc), путь к нему
+# запоминается через `go env -w CC=...`. Без компилятора цель падает на сборке
+# runtime/cgo — это ограничение машины, а не тестов.
+test-race:
+	CGO_ENABLED=1 go test -race ./internal/web ./internal/ops ./internal/store ./internal/mcp
+
+check: vet test test-race
 
 clean:
 	rm -f $(BINARY) $(STDIO)
