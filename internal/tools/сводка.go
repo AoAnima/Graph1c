@@ -3,6 +3,7 @@ package tools
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -48,21 +49,25 @@ type полныйЗапрос struct {
 }
 
 // префиксПутиОбъекта возвращает каталог объекта в выгрузке без суффикса .xml,
-// например Reports/АнализДоступностиТоваровНаСкладах.
-func (г *Граф) префиксПутиОбъекта(ctx context.Context, key string) string {
+// например Reports/АнализДоступностиТоваровНаСкладах. Пустой путь без ошибки
+// означает, что у объекта нет файла в выгрузке, а не что база не ответила.
+func (г *Граф) префиксПутиОбъекта(ctx context.Context, key string) (string, error) {
 	var строки []struct {
 		Path string `json:"path"`
 	}
 	if err := г.к.ЗначениеКонтекст(ctx, fmt.Sprintf(
-		"SELECT path FROM cfg_object WHERE key = %s", кавычка(key)), &строки); err != nil || len(строки) == 0 {
-		return ""
+		"SELECT path FROM cfg_object WHERE key = %s", кавычка(key)), &строки); err != nil {
+		return "", fmt.Errorf("путь объекта %s: %w", key, err)
 	}
-	return strings.TrimSuffix(строки[0].Path, ".xml")
+	if len(строки) == 0 {
+		return "", nil
+	}
+	return strings.TrimSuffix(строки[0].Path, ".xml"), nil
 }
 
 // чтоЧитаетОбъектЗапросами возвращает компактный список запросов объекта (.bsl и СКД).
-func (г *Граф) чтоЧитаетОбъектЗапросами(ctx context.Context, key string, limit int) []краткийЗапрос {
-	запросы, _ := г.загрузитьЗапросыОбъекта(ctx, key, "", limit)
+func (г *Граф) чтоЧитаетОбъектЗапросами(ctx context.Context, key string, limit int) ([]краткийЗапрос, error) {
+	запросы, _, err := г.загрузитьЗапросыОбъекта(ctx, key, "", limit)
 	итог := make([]краткийЗапрос, 0, len(запросы))
 	for _, з := range запросы {
 		итог = append(итог, краткийЗапрос{
@@ -74,11 +79,11 @@ func (г *Граф) чтоЧитаетОбъектЗапросами(ctx context
 			Assembled: з.Assembled,
 		})
 	}
-	return итог
+	return итог, err
 }
 
 // ктоЧитаетОбъектЗапросами возвращает объекты/модули/СКД, читающие данный объект в cfg_query_text.
-func (г *Граф) ктоЧитаетОбъектЗапросами(ctx context.Context, key string, limit int) []читательОбъекта {
+func (г *Граф) ктоЧитаетОбъектЗапросами(ctx context.Context, key string, limit int) ([]читательОбъекта, error) {
 	var сырые []struct {
 		OwnerObj string `json:"owner_obj"`
 		ModObj   string `json:"mod_obj"`
@@ -93,7 +98,7 @@ func (г *Граф) ктоЧитаетОбъектЗапросами(ctx context
 			"ORDER BY module, line LIMIT %d",
 		кавычка(key), limit)
 	if err := г.к.ЗначениеКонтекст(ctx, запрос, &сырые); err != nil {
-		return nil
+		return nil, fmt.Errorf("читатели объекта %s: %w", key, err)
 	}
 	итог := make([]читательОбъекта, 0, len(сырые))
 	for _, с := range сырые {
@@ -109,27 +114,35 @@ func (г *Граф) ктоЧитаетОбъектЗапросами(ctx context
 			Lines:  с.Lines,
 		})
 	}
-	return итог
+	return итог, nil
 }
 
 // загрузитьЗапросыОбъекта собирает запросы объекта из cfg_query_text (и при отсутствии SKD
 // в базе — дополняет разбором локальных Template.xml, если сервер запущен с -cfg).
-func (г *Граф) загрузитьЗапросыОбъекта(ctx context.Context, key, source string, limit int) ([]полныйЗапрос, []cfgdump.СхемаСКД) {
+// Ошибки не прерывают сборку: возвращаются вместе с найденными данными, чтобы
+// вызывающий показал и результат, и причину неполноты.
+func (г *Граф) загрузитьЗапросыОбъекта(ctx context.Context, key, source string, limit int) ([]полныйЗапрос, []cfgdump.СхемаСКД, error) {
 	if limit <= 0 {
 		limit = 20
 	}
+	var сбои []error
 	условия := []string{"owner = " + запись("cfg_object", key)}
 
 	var модули []struct {
 		Path string `json:"path"`
 	}
 	if err := г.к.ЗначениеКонтекст(ctx, fmt.Sprintf(
-		"SELECT path FROM cfg_module WHERE owner = %s", запись("cfg_object", key)), &модули); err == nil {
+		"SELECT path FROM cfg_module WHERE owner = %s", запись("cfg_object", key)), &модули); err != nil {
+		сбои = append(сбои, fmt.Errorf("модули объекта %s: %w", key, err))
+	} else {
 		for _, м := range модули {
 			условия = append(условия, "module = "+кавычка(м.Path))
 		}
 	}
-	префикс := г.префиксПутиОбъекта(ctx, key)
+	префикс, err := г.префиксПутиОбъекта(ctx, key)
+	if err != nil {
+		сбои = append(сбои, err)
+	}
 	if префикс != "" {
 		условия = append(условия, "string::starts_with(module, "+кавычка(префикс+"/")+")")
 	}
@@ -155,6 +168,7 @@ func (г *Граф) загрузитьЗапросыОбъекта(ctx context.C
 		"SELECT source, module, line, lines, has_temp, has_sub, has_uni, assembled, tables, text "+
 			"FROM cfg_query_text WHERE %s ORDER BY module, line LIMIT %d",
 		где, limit), &сырые); err != nil {
+		сбои = append(сбои, fmt.Errorf("запросы объекта %s: %w", key, err))
 		сырые = nil
 	}
 
@@ -191,7 +205,9 @@ func (г *Граф) загрузитьЗапросыОбъекта(ctx context.C
 
 	var локальныеСКД []cfgdump.СхемаСКД
 	if г.корень != "" && префикс != "" && (source == "" || source == "skd") && !естьSKDВБазе {
-		локальныеСКД = г.прочитатьЛокальныеСКД(префикс)
+		var ошибкиСКД []error
+		локальныеСКД, ошибкиСКД = г.прочитатьЛокальныеСКД(префикс)
+		сбои = append(сбои, ошибкиСКД...)
 		for _, скд := range локальныеСКД {
 			for _, з := range скд.Запросы {
 				if len(итог) >= limit {
@@ -213,16 +229,24 @@ func (г *Граф) загрузитьЗапросыОбъекта(ctx context.C
 		}
 	}
 
-	return итог, локальныеСКД
+	return итог, локальныеСКД, errors.Join(сбои...)
 }
 
-func (г *Граф) прочитатьЛокальныеСКД(префикс string) []cfgdump.СхемаСКД {
+// прочитатьЛокальныеСКД читает схемы СКД из выгрузки. Битые макеты пропускаются
+// с ошибкой в списке: один сломанный Template.xml не должен скрывать остальные.
+func (г *Граф) прочитатьЛокальныеСКД(префикс string) ([]cfgdump.СхемаСКД, []error) {
 	if г.корень == "" || префикс == "" {
-		return nil
+		return nil, nil
 	}
 	var схемы []cfgdump.СхемаСКД
+	var сбои []error
 	проверитьМакет := func(файл, макет, путь string) {
-		if скд, err := cfgdump.РазборСКДФайл(файл, макет, путь); err == nil && скд != nil {
+		скд, err := cfgdump.РазборСКДФайл(файл, макет, путь)
+		if err != nil {
+			сбои = append(сбои, fmt.Errorf("макет %s: %w", путь, err))
+			return
+		}
+		if скд != nil {
 			схемы = append(схемы, *скд)
 		}
 	}
@@ -231,6 +255,8 @@ func (г *Граф) прочитатьЛокальныеСКД(префикс st
 	общийФайл := filepath.Join(г.корень, filepath.FromSlash(префикс), "Ext", "Template.xml")
 	if _, err := os.Stat(общийФайл); err == nil {
 		проверитьМакет(общийФайл, filepath.Base(префикс), filepath.ToSlash(префикс+"/Ext/Template.xml"))
+	} else if !os.IsNotExist(err) {
+		сбои = append(сбои, fmt.Errorf("проверка макета %s: %w", общийФайл, err))
 	}
 
 	// 2. <Kind>/<Name>/Templates/<Tpl>/Ext/Template.xml
@@ -244,8 +270,10 @@ func (г *Граф) прочитатьЛокальныеСКД(префикс st
 			отн := filepath.ToSlash(префикс + "/Templates/" + з.Name() + "/Ext/Template.xml")
 			проверитьМакет(файл, з.Name(), отн)
 		}
+	} else if !os.IsNotExist(err) {
+		сбои = append(сбои, fmt.Errorf("каталог макетов %s: %w", шаблоныДир, err))
 	}
-	return схемы
+	return схемы, сбои
 }
 
 type элементСКД struct {
@@ -256,18 +284,29 @@ type элементСКД struct {
 	Comment string `json:"comment,omitempty"`
 }
 
-func (г *Граф) собратьЭлементыСКД(ctx context.Context, key string, локальные []cfgdump.СхемаСКД, limit int) []элементСКД {
+func (г *Граф) собратьЭлементыСКД(ctx context.Context, key string, локальные []cfgdump.СхемаСКД, limit int) ([]элементСКД, error) {
+	var сбои []error
 	var вБазе []элементСКД
-	_ = г.к.ЗначениеКонтекст(ctx, fmt.Sprintf(
+	if err := г.к.ЗначениеКонтекст(ctx, fmt.Sprintf(
 		"SELECT kind, name, syn, type, comment FROM cfg_member WHERE object = %s "+
 			"AND kind IN ['МакетСКД', 'ПолеСКД', 'РесурсСКД', 'ПараметрСКД'] "+
 			"ORDER BY kind, name LIMIT %d",
-		запись("cfg_object", key), limit), &вБазе)
+		запись("cfg_object", key), limit), &вБазе); err != nil {
+		сбои = append(сбои, fmt.Errorf("элементы СКД %s: %w", key, err))
+	}
 	if len(вБазе) > 0 {
-		return вБазе
+		return вБазе, errors.Join(сбои...)
 	}
 	if len(локальные) == 0 && г.корень != "" {
-		локальные = г.прочитатьЛокальныеСКД(г.префиксПутиОбъекта(ctx, key))
+		префикс, err := г.префиксПутиОбъекта(ctx, key)
+		if err != nil {
+			сбои = append(сбои, err)
+		}
+		if префикс != "" {
+			var ошибкиСКД []error
+			локальные, ошибкиСКД = г.прочитатьЛокальныеСКД(префикс)
+			сбои = append(сбои, ошибкиСКД...)
+		}
 	}
 	var итог []элементСКД
 	for _, скд := range локальные {
@@ -289,12 +328,12 @@ func (г *Граф) собратьЭлементыСКД(ctx context.Context, ke
 					Comment: м.Comment,
 				})
 				if len(итог) >= limit {
-					return итог
+					return итог, errors.Join(сбои...)
 				}
 			}
 		}
 	}
-	return итог
+	return итог, errors.Join(сбои...)
 }
 
 // cfgObjectQueries возвращает все запросы объекта (.bsl + СКД) и структуру СКД.
@@ -308,10 +347,14 @@ func (г *Граф) cfgObjectQueries(ctx context.Context, args map[string]any) (
 	full := mcp.Args(args).Bool("full", false)
 	limit, _ := mcp.Args(args).Int("limit", 20, 1, 100)
 
-	запросы, локальныеСКД := г.загрузитьЗапросыОбъекта(ctx, key, source, limit)
-	элементыСКД := г.собратьЭлементыСКД(ctx, key, локальныеСКД, 80)
+	запросы, локальныеСКД, сбойЗапросов := г.загрузитьЗапросыОбъекта(ctx, key, source, limit)
+	элементыСКД, сбойСКД := г.собратьЭлементыСКД(ctx, key, локальныеСКД, 80)
+	сбой := errors.Join(сбойЗапросов, сбойСКД)
 
 	if len(запросы) == 0 && len(элементыСКД) == 0 {
+		if сбой != nil {
+			return mcp.ErrorResult("не удалось прочитать запросы и СКД объекта %s: %v", key, сбой), nil
+		}
 		return mcp.TextResult(fmt.Sprintf("у объекта %s не найдено запросов и схем СКД", key)), nil
 	}
 
@@ -332,6 +375,9 @@ func (г *Граф) cfgObjectQueries(ctx context.Context, args map[string]any) (
 		b, _ := json.MarshalIndent(элементыСКД, "", "  ")
 		секции = append(секции, fmt.Sprintf("### структура СКД (%d)\n%s", len(элементыСКД), b))
 	}
+	if блок := секцияПредупреждений(строкиОшибки(сбой)); блок != "" {
+		секции = append(секции, блок)
+	}
 	return mcp.TextResult(strings.Join(секции, "\n\n")), nil
 }
 
@@ -343,13 +389,15 @@ type событиеФормыСводка struct {
 	Handler string `json:"handler,omitempty"`
 }
 
-func (г *Граф) собратьСобытияФормОбъекта(ctx context.Context, key string, limit int) []событиеФормыСводка {
+func (г *Граф) собратьСобытияФормОбъекта(ctx context.Context, key string, limit int) ([]событиеФормыСводка, error) {
 	var rows []событиеФормыСводка
-	_ = г.к.ЗначениеКонтекст(ctx, fmt.Sprintf(
+	if err := г.к.ЗначениеКонтекст(ctx, fmt.Sprintf(
 		"SELECT form, kind, element, event, handler FROM cfg_form_event "+
 			"WHERE object = %s ORDER BY form, kind, element, event LIMIT %d",
-		запись("cfg_object", key), limit), &rows)
-	return rows
+		запись("cfg_object", key), limit), &rows); err != nil {
+		return nil, fmt.Errorf("события форм %s: %w", key, err)
+	}
+	return rows, nil
 }
 
 // cfgObjectSummary возвращает единую сводную картину работы любого объекта за 1 вызов.
@@ -378,35 +426,39 @@ func (г *Граф) cfgObjectSummary(ctx context.Context, args map[string]any) (
 
 	п := &паспортСекции{Key: key}
 	if len(ответы) > 0 {
-		декор(ответы[0].Result, &п.ObjRows)
+		п.предупредить("объект", декор(ответы[0].Result, &п.ObjRows))
 	}
 	if len(ответы) > 1 {
-		декор(ответы[1].Result, &п.Members)
+		п.предупредить("состав", декор(ответы[1].Result, &п.Members))
 	}
 	if len(ответы) > 2 {
-		декор(ответы[2].Result, &п.SpecialRef)
+		п.предупредить("особые связи", декор(ответы[2].Result, &п.SpecialRef))
 	}
 	if len(ответы) > 3 {
-		декор(ответы[3].Result, &п.RefOut)
+		п.предупредить("исходящие ссылки", декор(ответы[3].Result, &п.RefOut))
 	}
 	if len(ответы) > 4 {
-		декор(ответы[4].Result, &п.RefIn)
+		п.предупредить("входящие ссылки", декор(ответы[4].Result, &п.RefIn))
 	}
 	if len(ответы) > 5 {
-		декор(ответы[5].Result, &п.UseIn)
+		п.предупредить("кто использует объект", декор(ответы[5].Result, &п.UseIn))
 	}
 	if len(ответы) > 6 {
-		декор(ответы[6].Result, &п.UseOut)
+		п.предупредить("что использует объект", декор(ответы[6].Result, &п.UseOut))
 	}
 
-	п.Queries = г.чтоЧитаетОбъектЗапросами(ctx, key, limit)
-	п.Readers = г.ктоЧитаетОбъектЗапросами(ctx, key, limit)
+	п.Queries, err = г.чтоЧитаетОбъектЗапросами(ctx, key, limit)
+	п.предупредить("запросы объекта", err)
+	п.Readers, err = г.ктоЧитаетОбъектЗапросами(ctx, key, limit)
+	п.предупредить("читатели объекта", err)
 	if г.корень != "" && strings.HasPrefix(key, "Документ.") {
 		имяДок := strings.TrimPrefix(key, "Документ.")
 		п.BasedOn = прочитатьBasedOn(filepath.Join(г.корень, "Documents", имяДок+".xml"))
 	}
 
-	п.Methods, _ = г.собратьМетодыОбъекта(ctx, key, "", false, limit)
+	методы, _, сбойМетодов := г.собратьМетодыОбъекта(ctx, key, "", false, limit)
+	п.Methods = методы
+	п.предупредить("методы", сбойМетодов)
 	виделЗадачу := map[string]bool{}
 	for _, м := range п.Methods {
 		for _, з := range м.Tasks {
@@ -418,12 +470,16 @@ func (г *Граф) cfgObjectSummary(ctx context.Context, args map[string]any) (
 	}
 	sort.Strings(п.Tasks)
 
-	if пас := г.загрузитьПаспортСвойств(ctx, key); пас != nil {
+	пас, сбойСвойств := г.загрузитьПаспортСвойств(ctx, key)
+	п.предупредить("свойства объекта", сбойСвойств)
+	if пас != nil {
 		п.StdAttrs = СтандартныеРеквизиты(пас)
 		п.VirtTables = ВиртуальныеТаблицы(пас)
 	}
-	п.FormEvents = г.собратьСобытияФормОбъекта(ctx, key, limit)
-	п.Rights = г.праваОбъекта(ctx, key, 30)
+	п.FormEvents, err = г.собратьСобытияФормОбъекта(ctx, key, limit)
+	п.предупредить("события форм", err)
+	п.Rights, err = г.праваОбъекта(ctx, key, 30)
+	п.предупредить("права объекта", err)
 
 	return mcp.TextResult(рендерПаспортаMarkdown(п)), nil
 }
@@ -437,13 +493,15 @@ type правоРолиЗапись struct {
 	RLS       []string `json:"rls,omitempty"`
 }
 
-func (г *Граф) праваОбъекта(ctx context.Context, key string, limit int) []правоРолиЗапись {
+func (г *Граф) праваОбъекта(ctx context.Context, key string, limit int) ([]правоРолиЗапись, error) {
 	var rows []правоРолиЗапись
-	_ = г.к.ЗначениеКонтекст(ctx, fmt.Sprintf(
+	if err := г.к.ЗначениеКонтекст(ctx, fmt.Sprintf(
 		"SELECT role_name AS role, object, set_for_new, rights, denied, rls FROM cfg_right "+
 			"WHERE object_key = %s ORDER BY role, object LIMIT %d",
-		кавычка(key), limit), &rows)
-	return rows
+		кавычка(key), limit), &rows); err != nil {
+		return nil, fmt.Errorf("права объекта %s: %w", key, err)
+	}
+	return rows, nil
 }
 
 // cfgRoleRights отвечает на вопросы о правах ролей и RLS (по объекту, по роли или по наличию RLS).

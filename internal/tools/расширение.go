@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"encoding/xml"
+	"errors"
 	"fmt"
 	"io"
 	"os"
@@ -46,19 +47,29 @@ func (г *Граф) cfgObjectCode(ctx context.Context, args map[string]any) (*mc
 	толькоЭкспорт := mcp.Args(args).Bool("export_only", false)
 	limit, _ := mcp.Args(args).Int("limit", 200, 1, 1000)
 
-	итог, текстОшибки := г.собратьМетодыОбъекта(ctx, key, фильтрМодуля, толькоЭкспорт, limit)
-	if текстОшибки != "" {
-		return mcp.TextResult(текстОшибки), nil
+	итог, пояснение, сбой := г.собратьМетодыОбъекта(ctx, key, фильтрМодуля, толькоЭкспорт, limit)
+	if len(итог) == 0 {
+		if сбой != nil {
+			return mcp.ErrorResult("не удалось собрать методы %s: %v", key, сбой), nil
+		}
+		return mcp.TextResult(пояснение), nil
 	}
 
 	тело, err := json.MarshalIndent(итог, "", "  ")
 	if err != nil {
 		return mcp.ErrorResult("сериализация: %v", err), nil
 	}
-	return mcp.TextResult(fmt.Sprintf("### методы %s (%d)\n%s", key, len(итог), тело)), nil
+	текст := fmt.Sprintf("### методы %s (%d)\n%s", key, len(итог), тело)
+	if блок := секцияПредупреждений(строкиОшибки(сбой)); блок != "" {
+		текст += "\n\n" + блок
+	}
+	return mcp.TextResult(текст), nil
 }
 
-func (г *Граф) собратьМетодыОбъекта(ctx context.Context, key, фильтрМодуля string, толькоЭкспорт bool, limit int) ([]методОбъекта, string) {
+// собратьМетодыОбъекта возвращает методы объекта. Пояснение заполняется, когда
+// данных нет по законной причине (нет модулей, нет объявлений, фильтр пуст).
+// Ошибка означает сбой базы и может прийти вместе с частичными данными.
+func (г *Граф) собратьМетодыОбъекта(ctx context.Context, key, фильтрМодуля string, толькоЭкспорт bool, limit int) ([]методОбъекта, string, error) {
 	var модули []struct {
 		Path string `json:"path"`
 		Kind string `json:"kind"`
@@ -66,10 +77,10 @@ func (г *Граф) собратьМетодыОбъекта(ctx context.Context
 	if err := г.к.ЗначениеКонтекст(ctx, fmt.Sprintf(
 		"SELECT path, kind FROM cfg_module WHERE owner = %s ORDER BY kind, path",
 		запись("cfg_object", key)), &модули); err != nil {
-		return nil, fmt.Sprintf("чтение модулей %s: %v", key, err)
+		return nil, "", fmt.Errorf("чтение модулей %s: %w", key, err)
 	}
 	if len(модули) == 0 {
-		return nil, fmt.Sprintf("у объекта %s нет модулей", key)
+		return nil, fmt.Sprintf("у объекта %s нет модулей", key), nil
 	}
 
 	условия := make([]string, 0, len(модули))
@@ -81,7 +92,7 @@ func (г *Граф) собратьМетодыОбъекта(ctx context.Context
 		условия = append(условия, "module = "+запись("cfg_module", м.Path))
 	}
 	if len(условия) == 0 {
-		return nil, fmt.Sprintf("у %s нет модулей, подходящих под %q", key, фильтрМодуля)
+		return nil, fmt.Sprintf("у %s нет модулей, подходящих под %q", key, фильтрМодуля), nil
 	}
 
 	запросЛимит := limit
@@ -106,10 +117,10 @@ func (г *Граф) собратьМетодыОбъекта(ctx context.Context
 			"end_line, lines, export, directive, doc_comment, tasks "+
 			"FROM cfg_declaration WHERE %s ORDER BY path, line LIMIT %d",
 		strings.Join(условия, " OR "), запросЛимит), &сырые); err != nil {
-		return nil, fmt.Sprintf("чтение объявлений %s: %v", key, err)
+		return nil, "", fmt.Errorf("чтение объявлений %s: %w", key, err)
 	}
 	if len(сырые) == 0 {
-		return nil, fmt.Sprintf("в модулях объекта %s не найдено объявлений методов", key)
+		return nil, fmt.Sprintf("в модулях объекта %s не найдено объявлений методов", key), nil
 	}
 
 	// Собираем множество имён методов самого объекта, чтобы отличать внутренние вызовы от внешних.
@@ -119,8 +130,15 @@ func (г *Граф) собратьМетодыОбъекта(ctx context.Context
 	}
 
 	// Забираем исходящие вызовы для каждого метода модулей этого объекта из cfg_call.
-	внутрВызовы, внешВызовы := г.вызовыМетодовМодулей(ctx, условия, своиМетоды)
-	привязкиФорм := г.привязкиФормОбъекта(ctx, key)
+	var сбои []error
+	внутрВызовы, внешВызовы, err := г.вызовыМетодовМодулей(ctx, условия, своиМетоды)
+	if err != nil {
+		сбои = append(сбои, err)
+	}
+	привязкиФорм, err := г.привязкиФормОбъекта(ctx, key)
+	if err != nil {
+		сбои = append(сбои, err)
+	}
 
 	// Кэшируем прочитанные и разобранные модули с диска (используется для сигнатур,
 	// а также для дозаполнения метаданных, если в базе старые записи с end_line = 0).
@@ -212,16 +230,16 @@ func (г *Граф) собратьМетодыОбъекта(ctx context.Context
 	}
 
 	if len(итог) == 0 {
-		return nil, fmt.Sprintf("у объекта %s нет экспортных методов (или -cfg не задан)", key)
+		return nil, fmt.Sprintf("у объекта %s нет экспортных методов (или -cfg не задан)", key), errors.Join(сбои...)
 	}
-	return итог, ""
+	return итог, "", errors.Join(сбои...)
 }
 
-func (г *Граф) вызовыМетодовМодулей(ctx context.Context, условияМодуля []string, своиМетоды map[string]bool) (внутренние, внешние map[string][]string) {
+func (г *Граф) вызовыМетодовМодулей(ctx context.Context, условияМодуля []string, своиМетоды map[string]bool) (внутренние, внешние map[string][]string, err error) {
 	внутренние = map[string][]string{}
 	внешние = map[string][]string{}
 	if len(условияМодуля) == 0 {
-		return внутренние, внешние
+		return внутренние, внешние, nil
 	}
 	var строки []struct {
 		Path   string `json:"p"`
@@ -234,7 +252,7 @@ func (г *Граф) вызовыМетодовМодулей(ctx context.Context
 			"FROM cfg_call WHERE %s LIMIT 4000",
 		strings.Join(условияМодуля, " OR "))
 	if err := г.к.ЗначениеКонтекст(ctx, запрос, &строки); err != nil {
-		return внутренние, внешние
+		return внутренние, внешние, fmt.Errorf("вызовы методов: %w", err)
 	}
 
 	виделиВн := map[string]map[string]bool{}
@@ -276,11 +294,11 @@ func (г *Граф) вызовыМетодовМодулей(ctx context.Context
 	for k := range внешние {
 		sort.Strings(внешние[k])
 	}
-	return внутренние, внешние
+	return внутренние, внешние, nil
 }
 
 // привязкиФормОбъекта возвращает карту "<модуль>|<обработчик>" -> ["Форма.Элемент.Событие"] (и fallback по имени).
-func (г *Граф) привязкиФормОбъекта(ctx context.Context, key string) map[string][]string {
+func (г *Граф) привязкиФормОбъекта(ctx context.Context, key string) (map[string][]string, error) {
 	out := map[string][]string{}
 	var rows []struct {
 		Form    string `json:"form"`
@@ -293,7 +311,7 @@ func (г *Граф) привязкиФормОбъекта(ctx context.Context, 
 		"SELECT form, module, element, event, handler FROM cfg_form_event "+
 			"WHERE object = %s AND handler != '' LIMIT 1000",
 		запись("cfg_object", key)), &rows); err != nil {
-		return out
+		return out, fmt.Errorf("привязки форм к обработчикам: %w", err)
 	}
 	seen := map[string]map[string]bool{}
 	add := func(k, label string) {
@@ -312,7 +330,7 @@ func (г *Граф) привязкиФормОбъекта(ctx context.Context, 
 		}
 		add(r.Handler, label)
 	}
-	return out
+	return out, nil
 }
 
 // разобратьСигнатуру извлекает директиву (&НаСервере и др.), полный заголовок
@@ -485,50 +503,56 @@ func (г *Граф) cfgDocFlow(ctx context.Context, args map[string]any) (*mcp.T
 	}
 	п := &паспортСекции{Key: key}
 	if len(ответы) > 0 {
-		декор(ответы[0].Result, &п.ObjRows)
+		п.предупредить("объект", декор(ответы[0].Result, &п.ObjRows))
 	}
 	if len(ответы) > 1 {
-		декор(ответы[1].Result, &movRows)
+		п.предупредить("движения", декор(ответы[1].Result, &movRows))
 		for _, r := range movRows {
 			п.Movements = append(п.Movements, r.Register)
 		}
 	}
 	if len(ответы) > 2 {
-		декор(ответы[2].Result, &docRows)
+		п.предупредить("регистраторы", декор(ответы[2].Result, &docRows))
 		for _, r := range docRows {
 			п.Movers = append(п.Movers, r.Document)
 		}
 	}
 	if len(ответы) > 3 {
-		декор(ответы[3].Result, &п.SpecialRef)
+		п.предупредить("особые связи", декор(ответы[3].Result, &п.SpecialRef))
 	}
 	if len(ответы) > 4 {
-		декор(ответы[4].Result, &п.Members)
+		п.предупредить("состав", декор(ответы[4].Result, &п.Members))
 	}
 	if len(ответы) > 5 {
-		декор(ответы[5].Result, &п.RefIn)
+		п.предупредить("входящие ссылки", декор(ответы[5].Result, &п.RefIn))
 	}
 	if len(ответы) > 6 {
-		декор(ответы[6].Result, &п.RefOut)
+		п.предупредить("исходящие ссылки", декор(ответы[6].Result, &п.RefOut))
 	}
 	if len(ответы) > 7 {
-		декор(ответы[7].Result, &п.UseIn)
+		п.предупредить("кто использует объект", декор(ответы[7].Result, &п.UseIn))
 	}
 	if len(ответы) > 8 {
-		декор(ответы[8].Result, &п.UseOut)
+		п.предупредить("что использует объект", декор(ответы[8].Result, &п.UseOut))
 	}
 	if len(ответы) > 9 {
-		декор(ответы[9].Result, &п.Modules)
+		п.предупредить("модули", декор(ответы[9].Result, &п.Modules))
 	}
 
-	п.Queries = г.чтоЧитаетОбъектЗапросами(ctx, key, limit)
-	п.Readers = г.ктоЧитаетОбъектЗапросами(ctx, key, limit)
+	п.Queries, err = г.чтоЧитаетОбъектЗапросами(ctx, key, limit)
+	п.предупредить("запросы объекта", err)
+	п.Readers, err = г.ктоЧитаетОбъектЗапросами(ctx, key, limit)
+	п.предупредить("читатели объекта", err)
 	if г.корень != "" && strings.HasPrefix(key, "Документ.") {
 		имяДок := strings.TrimPrefix(key, "Документ.")
 		п.BasedOn = прочитатьBasedOn(filepath.Join(г.корень, "Documents", имяДок+".xml"))
 	}
-	п.Methods, _ = г.собратьМетодыОбъекта(ctx, key, "", false, 60)
-	if пас := г.загрузитьПаспортСвойств(ctx, key); пас != nil {
+	методы, _, сбойМетодов := г.собратьМетодыОбъекта(ctx, key, "", false, 60)
+	п.Methods = методы
+	п.предупредить("методы", сбойМетодов)
+	пас, сбойСвойств := г.загрузитьПаспортСвойств(ctx, key)
+	п.предупредить("свойства объекта", сбойСвойств)
+	if пас != nil {
 		п.StdAttrs = СтандартныеРеквизиты(пас)
 		п.VirtTables = ВиртуальныеТаблицы(пас)
 	}

@@ -3,9 +3,9 @@ package tools
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"path/filepath"
-	"sort"
 	"strconv"
 	"strings"
 
@@ -42,7 +42,7 @@ type паспортСвойств struct {
 	HasRecs    bool
 }
 
-func (г *Граф) загрузитьПаспортСвойств(ctx context.Context, ключ string) *паспортСвойств {
+func (г *Граф) загрузитьПаспортСвойств(ctx context.Context, ключ string) (*паспортСвойств, error) {
 	var objs []struct {
 		Key   string `json:"key"`
 		Type  string `json:"type"`
@@ -52,9 +52,13 @@ func (г *Граф) загрузитьПаспортСвойств(ctx context.C
 		Props string `json:"props"`
 	}
 	if err := г.к.ЗначениеКонтекст(ctx, fmt.Sprintf(
-		"SELECT key, type, name, kind, path, props FROM cfg_object WHERE key = %s", кавычка(ключ)), &objs); err != nil || len(objs) == 0 {
-		return nil
+		"SELECT key, type, name, kind, path, props FROM cfg_object WHERE key = %s", кавычка(ключ)), &objs); err != nil {
+		return nil, fmt.Errorf("свойства объекта %s: %w", ключ, err)
 	}
+	if len(objs) == 0 {
+		return nil, nil
+	}
+	var сбои []error
 	о := objs[0]
 	п := &паспортСвойств{
 		Key:   о.Key,
@@ -65,7 +69,9 @@ func (г *Граф) загрузитьПаспортСвойств(ctx context.C
 		Props: make(map[string]any),
 	}
 	if strings.TrimSpace(о.Props) != "" {
-		_ = json.Unmarshal([]byte(о.Props), &п.Props)
+		if err := json.Unmarshal([]byte(о.Props), &п.Props); err != nil {
+			сбои = append(сбои, fmt.Errorf("разбор свойств %s: %w", ключ, err))
+		}
 	} else if г.корень != "" && о.Path != "" {
 		if xmlProps, err := cfgdump.СвойстваОбъектаИзФайла(filepath.Join(г.корень, filepath.FromSlash(о.Path))); err == nil && len(xmlProps) > 0 {
 			п.Props = xmlProps
@@ -78,7 +84,9 @@ func (г *Граф) загрузитьПаспортСвойств(ctx context.C
 	}
 	if err := г.к.ЗначениеКонтекст(ctx, fmt.Sprintf(
 		"SELECT kind, name FROM cfg_member WHERE object = %s AND kind IN ['Измерение', 'Ресурс', 'Реквизит', 'ТабличнаяЧасть'] ORDER BY kind, name",
-		запись("cfg_object", ключ)), &члены); err == nil {
+		запись("cfg_object", ключ)), &члены); err != nil {
+		сбои = append(сбои, fmt.Errorf("состав объекта %s: %w", ключ, err))
+	} else {
 		for _, ч := range члены {
 			switch ч.Kind {
 			case "Измерение":
@@ -99,11 +107,13 @@ func (г *Граф) загрузитьПаспортСвойств(ctx context.C
 		}
 		if err := г.к.ЗначениеКонтекст(ctx, fmt.Sprintf(
 			"SELECT id FROM cfg_ref WHERE out = %s AND via = 'Движение' LIMIT 1",
-			запись("cfg_object", ключ)), &движ); err == nil && len(движ) > 0 {
+			запись("cfg_object", ключ)), &движ); err != nil {
+			сбои = append(сбои, fmt.Errorf("признак записей %s: %w", ключ, err))
+		} else if len(движ) > 0 {
 			п.HasRecs = true
 		}
 	}
-	return п
+	return п, errors.Join(сбои...)
 }
 
 func (п *паспортСвойств) boolProp(name string) bool {
@@ -528,11 +538,12 @@ func ВиртуальныеТаблицы(п *паспортСвойств) []в
 	return nil
 }
 
-// форматироватьСтандартИВирт возвращает секции текста со стандартными реквизитами и виртуальными таблицами.
-func (г *Граф) форматироватьСтандартИВирт(ctx context.Context, ключ string) []string {
-	п := г.загрузитьПаспортСвойств(ctx, ключ)
+// форматироватьСтандартИВирт возвращает секции текста со стандартными реквизитами
+// и виртуальными таблицами. Частичный сбой возвращается вместе с секциями.
+func (г *Граф) форматироватьСтандартИВирт(ctx context.Context, ключ string) ([]string, error) {
+	п, сбой := г.загрузитьПаспортСвойств(ctx, ключ)
 	if п == nil {
-		return nil
+		return nil, сбой
 	}
 	var секции []string
 	if ст := СтандартныеРеквизиты(п); len(ст) > 0 {
@@ -543,6 +554,5 @@ func (г *Граф) форматироватьСтандартИВирт(ctx con
 		b, _ := json.MarshalIndent(вт, "", "  ")
 		секции = append(секции, fmt.Sprintf("### виртуальные таблицы (для запросов, %d)\n%s", len(вт), b))
 	}
-	sort.Strings(nil)
-	return секции
+	return секции, сбой
 }

@@ -3,6 +3,8 @@ package tools
 import (
 	"context"
 	"fmt"
+	"net/http"
+	"net/http/httptest"
 	"os"
 	"path/filepath"
 	"strings"
@@ -526,8 +528,126 @@ func TestПрочитатьЛокальныеСКД(t *testing.T) {
 		t.Fatal(err)
 	}
 	г := Новый(nil, корень)
-	схемы := г.прочитатьЛокальныеСКД("Reports/ТестСКД")
+	схемы, сбои := г.прочитатьЛокальныеСКД("Reports/ТестСКД")
+	if len(сбои) != 0 {
+		t.Fatalf("неожиданные сбои: %v", сбои)
+	}
 	if len(схемы) != 1 || len(схемы[0].Запросы) != 1 || len(схемы[0].Ресурсы) != 1 {
 		t.Fatalf("схемы = %+v", схемы)
+	}
+}
+
+func TestПрочитатьЛокальныеСКДСобираетОшибкиРазбора(t *testing.T) {
+	корень := t.TempDir()
+	tplDir := filepath.Join(корень, "Reports", "ТестСКД", "Templates", "БитаяСхема", "Ext")
+	if err := os.MkdirAll(tplDir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(tplDir, "Template.xml"), []byte("<DataCompositionSchema><dataSet>"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	г := Новый(nil, корень)
+	схемы, сбои := г.прочитатьЛокальныеСКД("Reports/ТестСКД")
+	if len(схемы) != 0 {
+		t.Fatalf("битый макет не должен попадать в схемы: %+v", схемы)
+	}
+	if len(сбои) == 0 {
+		t.Fatal("ошибка разбора макета потеряна")
+	}
+	if !strings.Contains(сбои[0].Error(), "БитаяСхема") {
+		t.Errorf("в ошибке нет имени макета: %v", сбои[0])
+	}
+}
+
+// TestПомощникиСводкиНеГлотаютОшибки проверяет главное требование C-05: сбой
+// запроса обязан вернуться вызывающему, а не превратиться в пустой срез.
+func TestПомощникиСводкиНеГлотаютОшибки(t *testing.T) {
+	сервер := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		http.Error(w, "база недоступна", http.StatusInternalServerError)
+	}))
+	defer сервер.Close()
+	г := Новый(store.Создать(сервер.URL, "root", "root", "graph1c", "graph1c"), "")
+	ctx := context.Background()
+	ключ := "Документ.Тест"
+
+	проверки := []struct {
+		имя   string
+		вызов func() error
+	}{
+		{"префиксПутиОбъекта", func() error {
+			_, err := г.префиксПутиОбъекта(ctx, ключ)
+			return err
+		}},
+		{"загрузитьЗапросыОбъекта", func() error {
+			_, _, err := г.загрузитьЗапросыОбъекта(ctx, ключ, "", 10)
+			return err
+		}},
+		{"чтоЧитаетОбъектЗапросами", func() error {
+			_, err := г.чтоЧитаетОбъектЗапросами(ctx, ключ, 10)
+			return err
+		}},
+		{"ктоЧитаетОбъектЗапросами", func() error {
+			_, err := г.ктоЧитаетОбъектЗапросами(ctx, ключ, 10)
+			return err
+		}},
+		{"собратьЭлементыСКД", func() error {
+			_, err := г.собратьЭлементыСКД(ctx, ключ, nil, 10)
+			return err
+		}},
+		{"собратьСобытияФормОбъекта", func() error {
+			_, err := г.собратьСобытияФормОбъекта(ctx, ключ, 10)
+			return err
+		}},
+		{"праваОбъекта", func() error {
+			_, err := г.праваОбъекта(ctx, ключ, 10)
+			return err
+		}},
+		{"загрузитьПаспортСвойств", func() error {
+			_, err := г.загрузитьПаспортСвойств(ctx, ключ)
+			return err
+		}},
+		{"собратьМетодыОбъекта", func() error {
+			_, _, err := г.собратьМетодыОбъекта(ctx, ключ, "", false, 10)
+			return err
+		}},
+	}
+	for _, п := range проверки {
+		if err := п.вызов(); err == nil {
+			t.Errorf("%s: ошибка базы потеряна, вернулся пустой результат", п.имя)
+		}
+	}
+}
+
+func TestCfgObjectQueriesПоказываетСбой(t *testing.T) {
+	сервер := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		http.Error(w, "база недоступна", http.StatusInternalServerError)
+	}))
+	defer сервер.Close()
+	г := Новый(store.Создать(сервер.URL, "root", "root", "graph1c", "graph1c"), "")
+
+	рез, err := г.cfgObjectQueries(context.Background(), map[string]any{"key": "Отчет.Тест"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if рез == nil || !рез.IsError {
+		t.Fatalf("ожидался результат с isError, получено %+v", рез)
+	}
+	if len(рез.Content) == 0 || !strings.Contains(рез.Content[0].Text, "500") {
+		t.Fatalf("в ответе нет причины сбоя: %+v", рез)
+	}
+}
+
+func TestРендерПредупреждений(t *testing.T) {
+	п := &паспортСекции{
+		Key:     "Документ.Тест",
+		ObjRows: []паспортОбъект{{Key: "Документ.Тест", Name: "Тест"}},
+	}
+	п.предупредить("права объекта", fmt.Errorf("нет связи"))
+	текст := рендерПаспортаMarkdown(п)
+	if !strings.Contains(текст, "### Предупреждения") {
+		t.Fatalf("нет секции предупреждений:\n%s", текст)
+	}
+	if !strings.Contains(текст, "права объекта: нет связи") {
+		t.Fatalf("в предупреждении нет причины:\n%s", текст)
 	}
 }

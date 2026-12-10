@@ -722,13 +722,21 @@ func (г *Граф) cfgObjectCard(ctx context.Context, args map[string]any) (*mc
 		return рез, nil
 	}
 	var доп []string
-	if читает := г.чтоЧитаетОбъектЗапросами(ctx, key, limit); len(читает) > 0 {
+	var предупреждения []string
+	читает, сбой := г.чтоЧитаетОбъектЗапросами(ctx, key, limit)
+	if len(читает) > 0 {
 		b, _ := json.MarshalIndent(читает, "", "  ")
 		доп = append(доп, fmt.Sprintf("### что читает объект запросами (cfg_query_text)\n%s", b))
 	}
-	if читатели := г.ктоЧитаетОбъектЗапросами(ctx, key, limit); len(читатели) > 0 {
+	предупреждения = append(предупреждения, строкиОшибки(сбой)...)
+	читатели, сбой := г.ктоЧитаетОбъектЗапросами(ctx, key, limit)
+	if len(читатели) > 0 {
 		b, _ := json.MarshalIndent(читатели, "", "  ")
 		доп = append(доп, fmt.Sprintf("### кто читает объект запросами (cfg_query_text)\n%s", b))
+	}
+	предупреждения = append(предупреждения, строкиОшибки(сбой)...)
+	if блок := секцияПредупреждений(предупреждения); блок != "" {
+		доп = append(доп, блок)
 	}
 	if len(доп) > 0 {
 		рез.Content[0].Text = рез.Content[0].Text + "\n\n" + strings.Join(доп, "\n\n")
@@ -1093,8 +1101,12 @@ func (г *Граф) cfgObjectMembers(ctx context.Context, args map[string]any) (
 				запись, лимит)},
 		)
 		if !рез.IsError && len(рез.Content) > 0 {
-			if доп := г.форматироватьСтандартИВирт(ctx, ключ); len(доп) > 0 {
+			доп, сбой := г.форматироватьСтандартИВирт(ctx, ключ)
+			if len(доп) > 0 {
 				рез.Content[0].Text += "\n\n" + strings.Join(доп, "\n\n")
+			}
+			if блок := секцияПредупреждений(строкиОшибки(сбой)); блок != "" {
+				рез.Content[0].Text += "\n\n" + блок
 			}
 		}
 		return рез, nil
