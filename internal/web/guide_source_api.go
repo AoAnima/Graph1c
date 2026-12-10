@@ -1,7 +1,6 @@
 package web
 
 import (
-	"encoding/json"
 	"fmt"
 	"io"
 	"net/http"
@@ -83,7 +82,7 @@ func (п *Панель) ручкаИмпортаИсточникаГлавы(м 
 			отдать(w, map[string]any{"ok": false, "error": ошибкаЗаливки.Error(), "source": источник, "detectedFormat": формат, "resolvedFile": файл, "log": сообщения})
 			return
 		}
-		связей, ошибкаСвязей := qguide.ПостроитьСвязи(п.к, журнал)
+		связей, ошибкаСвязей := qguide.СвестиСправку(п.к, журнал)
 		if ошибкаСвязей != nil {
 			отдать(w, map[string]any{"ok": false, "error": ошибкаСвязей.Error(), "source": источник, "detectedFormat": формат, "resolvedFile": файл, "sections": разделов, "log": сообщения})
 			return
