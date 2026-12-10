@@ -47,9 +47,9 @@ type Member struct {
 
 // Object — объект метаданных конфигурации.
 type Object struct {
-	Kind    string `json:"kind"` // РегистрНакопления, Справочник, Документ…
-	Name    string `json:"name"`
-	Syn     string `json:"syn,omitempty"`
+	Kind    string         `json:"kind"` // РегистрНакопления, Справочник, Документ…
+	Name    string         `json:"name"`
+	Syn     string         `json:"syn,omitempty"`
 	Path    string         `json:"path"` // путь файла относительно корня выгрузки
 	Variant string         `json:"variant,omitempty"`
 	Comment string         `json:"comment,omitempty"`
