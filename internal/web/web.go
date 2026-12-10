@@ -666,7 +666,15 @@ func (п *Панель) Обработчик() http.Handler {
 
 func отдать(w http.ResponseWriter, v any) {
 	w.Header().Set("Content-Type", "application/json; charset=utf-8")
-	данные, _ := json.Marshal(v)
+	данные, err := json.Marshal(v)
+	if err != nil {
+		// Пустое тело с кодом 200 выглядит как «данных нет». Честнее отдать
+		// 500 и причину: иначе сбой сериализации неотличим от пустого ответа.
+		log.Printf("сериализация ответа: %v", err)
+		w.WriteHeader(http.StatusInternalServerError)
+		_, _ = w.Write([]byte(`{"error":` + strconv.Quote("сериализация ответа: "+err.Error()) + `}`))
+		return
+	}
 	_, _ = w.Write(данные)
 }
 
