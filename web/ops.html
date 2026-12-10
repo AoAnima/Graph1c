@@ -282,22 +282,22 @@
       <label for="платформа">Каталог платформы / .hbk</label>
       <input type="text" id="платформа" placeholder="C:\Program Files (x86)\1cv8\8.3.27.2130\bin" spellcheck="false">
 
-      <label for="источникГлавы8">Источник главы 8 (файл/папка/zip, .html/.md/.txt)</label>
+      <label for="источникГлавы8">Источник для «Глава 8» (путь или загрузка файла/папки/zip)</label>
       <input type="text" id="источникГлавы8" placeholder="C:\...\Глава 8.htm или папка/архив" spellcheck="false">
       <div class="grid2" style="margin-top:8px">
         <div>
-          <label for="файлГлавы8">Выбрать файл</label>
-          <input type="file" id="файлГлавы8" accept=".html,.htm,.md,.markdown,.txt,.zip">
+          <label for="файлГлавы8">Файл (.html/.md/.txt/.zip)</label>
+          <input type="file" id="файлГлавы8" accept=".html,.htm,.md,.markdown,.txt,.text,.zip">
         </div>
         <div>
-          <label for="папкаГлавы8">Выбрать папку</label>
+          <label for="папкаГлавы8">Папка</label>
           <input type="file" id="папкаГлавы8" webkitdirectory directory multiple>
         </div>
       </div>
       <div class="btn-row">
-        <button type="button" id="загрузитьГлаву8">Загрузить и обработать</button>
+        <button type="button" id="загрузитьГлаву8">Импортировать источник в граф</button>
       </div>
-      <div id="статусГлавы8" class="muted-note"></div>
+      <div id="статусГлавы8" class="muted-note">Используется и кнопкой операции «Справочник по главе 8» (guide-load).</div>
 
       <div class="grid2" style="margin-top:10px">
         <label style="margin:0"><input type="checkbox" id="обе"> Также искать в папке <code>_root</code></label>
