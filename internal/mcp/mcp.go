@@ -24,10 +24,16 @@ import (
 	"io"
 	"net/http"
 	"sync"
+	"time"
 )
 
 // ProtocolVersion — версия протокола, которую сервер объявляет.
 const ProtocolVersion = "2025-06-18"
+
+// DefaultToolTimeout — сколько инструмент может работать, если своё время не
+// задано. Сорок пять секунд с запасом покрывают самый тяжёлый обход графа, но
+// не дают вызову висеть полчаса, как это было до проброса контекста.
+const DefaultToolTimeout = 45 * time.Second
 
 // supportedVersions — версии, которые сервер готов обслуживать. Клиент может
 // прислать любую из них, а вот незнакомую версию сервер обязан отвергнуть,
@@ -124,6 +130,12 @@ type Tool struct {
 	Title       string  `json:"title,omitempty"`
 	Description string  `json:"description"`
 	InputSchema *Schema `json:"inputSchema"`
+
+	// Timeout ограничивает один вызов инструмента. Ноль — DefaultToolTimeout.
+	// Инструменты графа только читают базу, поэтому даже «опоздавший» результат
+	// можно безопасно выбросить: клиент всё равно получит ошибку за конечное
+	// время, а не будет ждать, пока истечёт тридцатиминутный таймаут хранилища.
+	Timeout time.Duration
 
 	// Handler вызывается при tools/call. args — разобранные параметры.
 	Handler func(ctx context.Context, args map[string]any) (*ToolResult, error)
@@ -367,6 +379,12 @@ func (s *Server) initialize(params json.RawMessage) (any, *responseError) {
 	}, nil
 }
 
+// исходВызова — результат работы инструмента в отдельной горутине.
+type исходВызова struct {
+	результат *ToolResult
+	ошибка    error
+}
+
 func (s *Server) callTool(ctx context.Context, params json.RawMessage) (any, *responseError) {
 	var p struct {
 		Name      string         `json:"name"`
@@ -382,19 +400,60 @@ func (s *Server) callTool(ctx context.Context, params json.RawMessage) (any, *re
 		if p.Arguments == nil {
 			p.Arguments = map[string]any{}
 		}
-		res, err := t.Handler(ctx, p.Arguments)
-		if err != nil {
-			return ErrorResult("%s", err), nil
+
+		таймаут := t.Timeout
+		if таймаут <= 0 {
+			таймаут = DefaultToolTimeout
 		}
-		if res == nil {
+		ctxВызова, отмена := context.WithTimeout(ctx, таймаут)
+		defer отмена()
+
+		// Обработчик идёт отдельной горутиной, а ответ ждём не дольше таймаута.
+		// Это страховка на случай, если какой-то запрос ещё не научился
+		// уважать ctx: клиент обязан получить ошибку, а не зависнуть навсегда.
+		// Инструменты только читают, поэтому поздний результат можно выбросить.
+		итог := make(chan исходВызова, 1)
+		go func() {
+			результат, ошибка := t.Handler(ctxВызова, p.Arguments)
+			итог <- исходВызова{результат: результат, ошибка: ошибка}
+		}()
+
+		var исход исходВызова
+		select {
+		case исход = <-итог:
+			if ctxВызова.Err() != nil {
+				return ошибкаТаймаута(t.Name, таймаут, ctxВызова.Err()), nil
+			}
+		case <-ctxВызова.Done():
+			return ошибкаТаймаута(t.Name, таймаут, ctxВызова.Err()), nil
+		}
+
+		if исход.ошибка != nil {
+			if errors.Is(исход.ошибка, context.DeadlineExceeded) {
+				return ошибкаТаймаута(t.Name, таймаут, исход.ошибка), nil
+			}
+			return ErrorResult("%s", исход.ошибка), nil
+		}
+		if исход.результат == nil {
 			return ErrorResult("инструмент %s вернул пустой результат", t.Name), nil
 		}
-		return res, nil
+		return исход.результат, nil
 	}
 	return nil, &responseError{
 		Code:    codeInvalidParams,
 		Message: "инструмент не найден: " + p.Name,
 	}
+}
+
+// ошибкаТаймаута объясняет клиенту, почему вызов прерван, и что делать дальше.
+func ошибкаТаймаута(имя string, таймаут time.Duration, причина error) *ToolResult {
+	if errors.Is(причина, context.Canceled) {
+		return ErrorResult("вызов %s отменён: клиент закрыл соединение", имя)
+	}
+	return ErrorResult(
+		"инструмент %s не ответил за %s: запрос к базе прерван по таймауту. "+
+			"Проверьте, что graph1c-runner и SurrealDB запущены, и повторите вызов.",
+		имя, таймаут)
 }
 
 func (s *Server) readResource(ctx context.Context, params json.RawMessage) (any, *responseError) {

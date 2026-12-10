@@ -1,6 +1,7 @@
 package tools
 
 import (
+	"context"
 	"encoding/json"
 	"fmt"
 	"path/filepath"
@@ -41,7 +42,7 @@ type паспортСвойств struct {
 	HasRecs    bool
 }
 
-func (г *Граф) загрузитьПаспортСвойств(ключ string) *паспортСвойств {
+func (г *Граф) загрузитьПаспортСвойств(ctx context.Context, ключ string) *паспортСвойств {
 	var objs []struct {
 		Key   string `json:"key"`
 		Type  string `json:"type"`
@@ -50,7 +51,7 @@ func (г *Граф) загрузитьПаспортСвойств(ключ stri
 		Path  string `json:"path"`
 		Props string `json:"props"`
 	}
-	if err := г.к.Значение(fmt.Sprintf(
+	if err := г.к.ЗначениеКонтекст(ctx, fmt.Sprintf(
 		"SELECT key, type, name, kind, path, props FROM cfg_object WHERE key = %s", кавычка(ключ)), &objs); err != nil || len(objs) == 0 {
 		return nil
 	}
@@ -75,7 +76,7 @@ func (г *Граф) загрузитьПаспортСвойств(ключ stri
 		Kind string `json:"kind"`
 		Name string `json:"name"`
 	}
-	if err := г.к.Значение(fmt.Sprintf(
+	if err := г.к.ЗначениеКонтекст(ctx, fmt.Sprintf(
 		"SELECT kind, name FROM cfg_member WHERE object = %s AND kind IN ['Измерение', 'Ресурс', 'Реквизит', 'ТабличнаяЧасть'] ORDER BY kind, name",
 		запись("cfg_object", ключ)), &члены); err == nil {
 		for _, ч := range члены {
@@ -96,7 +97,7 @@ func (г *Граф) загрузитьПаспортСвойств(ключ stri
 		var движ []struct {
 			ID string `json:"id"`
 		}
-		if err := г.к.Значение(fmt.Sprintf(
+		if err := г.к.ЗначениеКонтекст(ctx, fmt.Sprintf(
 			"SELECT id FROM cfg_ref WHERE out = %s AND via = 'Движение' LIMIT 1",
 			запись("cfg_object", ключ)), &движ); err == nil && len(движ) > 0 {
 			п.HasRecs = true
@@ -528,8 +529,8 @@ func ВиртуальныеТаблицы(п *паспортСвойств) []в
 }
 
 // форматироватьСтандартИВирт возвращает секции текста со стандартными реквизитами и виртуальными таблицами.
-func (г *Граф) форматироватьСтандартИВирт(ключ string) []string {
-	п := г.загрузитьПаспортСвойств(ключ)
+func (г *Граф) форматироватьСтандартИВирт(ctx context.Context, ключ string) []string {
+	п := г.загрузитьПаспортСвойств(ctx, ключ)
 	if п == nil {
 		return nil
 	}

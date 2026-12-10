@@ -49,11 +49,11 @@ type полныйЗапрос struct {
 
 // префиксПутиОбъекта возвращает каталог объекта в выгрузке без суффикса .xml,
 // например Reports/АнализДоступностиТоваровНаСкладах.
-func (г *Граф) префиксПутиОбъекта(key string) string {
+func (г *Граф) префиксПутиОбъекта(ctx context.Context, key string) string {
 	var строки []struct {
 		Path string `json:"path"`
 	}
-	if err := г.к.Значение(fmt.Sprintf(
+	if err := г.к.ЗначениеКонтекст(ctx, fmt.Sprintf(
 		"SELECT path FROM cfg_object WHERE key = %s", кавычка(key)), &строки); err != nil || len(строки) == 0 {
 		return ""
 	}
@@ -61,8 +61,8 @@ func (г *Граф) префиксПутиОбъекта(key string) string {
 }
 
 // чтоЧитаетОбъектЗапросами возвращает компактный список запросов объекта (.bsl и СКД).
-func (г *Граф) чтоЧитаетОбъектЗапросами(key string, limit int) []краткийЗапрос {
-	запросы, _ := г.загрузитьЗапросыОбъекта(key, "", limit)
+func (г *Граф) чтоЧитаетОбъектЗапросами(ctx context.Context, key string, limit int) []краткийЗапрос {
+	запросы, _ := г.загрузитьЗапросыОбъекта(ctx, key, "", limit)
 	итог := make([]краткийЗапрос, 0, len(запросы))
 	for _, з := range запросы {
 		итог = append(итог, краткийЗапрос{
@@ -78,7 +78,7 @@ func (г *Граф) чтоЧитаетОбъектЗапросами(key string,
 }
 
 // ктоЧитаетОбъектЗапросами возвращает объекты/модули/СКД, читающие данный объект в cfg_query_text.
-func (г *Граф) ктоЧитаетОбъектЗапросами(key string, limit int) []читательОбъекта {
+func (г *Граф) ктоЧитаетОбъектЗапросами(ctx context.Context, key string, limit int) []читательОбъекта {
 	var сырые []struct {
 		OwnerObj string `json:"owner_obj"`
 		ModObj   string `json:"mod_obj"`
@@ -92,7 +92,7 @@ func (г *Граф) ктоЧитаетОбъектЗапросами(key string,
 			"FROM cfg_query_text WHERE assembled = false AND tables CONTAINS %s "+
 			"ORDER BY module, line LIMIT %d",
 		кавычка(key), limit)
-	if err := г.к.Значение(запрос, &сырые); err != nil {
+	if err := г.к.ЗначениеКонтекст(ctx, запрос, &сырые); err != nil {
 		return nil
 	}
 	итог := make([]читательОбъекта, 0, len(сырые))
@@ -114,7 +114,7 @@ func (г *Граф) ктоЧитаетОбъектЗапросами(key string,
 
 // загрузитьЗапросыОбъекта собирает запросы объекта из cfg_query_text (и при отсутствии SKD
 // в базе — дополняет разбором локальных Template.xml, если сервер запущен с -cfg).
-func (г *Граф) загрузитьЗапросыОбъекта(key, source string, limit int) ([]полныйЗапрос, []cfgdump.СхемаСКД) {
+func (г *Граф) загрузитьЗапросыОбъекта(ctx context.Context, key, source string, limit int) ([]полныйЗапрос, []cfgdump.СхемаСКД) {
 	if limit <= 0 {
 		limit = 20
 	}
@@ -123,13 +123,13 @@ func (г *Граф) загрузитьЗапросыОбъекта(key, source s
 	var модули []struct {
 		Path string `json:"path"`
 	}
-	if err := г.к.Значение(fmt.Sprintf(
+	if err := г.к.ЗначениеКонтекст(ctx, fmt.Sprintf(
 		"SELECT path FROM cfg_module WHERE owner = %s", запись("cfg_object", key)), &модули); err == nil {
 		for _, м := range модули {
 			условия = append(условия, "module = "+кавычка(м.Path))
 		}
 	}
-	префикс := г.префиксПутиОбъекта(key)
+	префикс := г.префиксПутиОбъекта(ctx, key)
 	if префикс != "" {
 		условия = append(условия, "string::starts_with(module, "+кавычка(префикс+"/")+")")
 	}
@@ -151,7 +151,7 @@ func (г *Граф) загрузитьЗапросыОбъекта(key, source s
 		Tables    []string `json:"tables"`
 		Text      string   `json:"text"`
 	}
-	if err := г.к.Значение(fmt.Sprintf(
+	if err := г.к.ЗначениеКонтекст(ctx, fmt.Sprintf(
 		"SELECT source, module, line, lines, has_temp, has_sub, has_uni, assembled, tables, text "+
 			"FROM cfg_query_text WHERE %s ORDER BY module, line LIMIT %d",
 		где, limit), &сырые); err != nil {
@@ -256,9 +256,9 @@ type элементСКД struct {
 	Comment string `json:"comment,omitempty"`
 }
 
-func (г *Граф) собратьЭлементыСКД(key string, локальные []cfgdump.СхемаСКД, limit int) []элементСКД {
+func (г *Граф) собратьЭлементыСКД(ctx context.Context, key string, локальные []cfgdump.СхемаСКД, limit int) []элементСКД {
 	var вБазе []элементСКД
-	_ = г.к.Значение(fmt.Sprintf(
+	_ = г.к.ЗначениеКонтекст(ctx, fmt.Sprintf(
 		"SELECT kind, name, syn, type, comment FROM cfg_member WHERE object = %s "+
 			"AND kind IN ['МакетСКД', 'ПолеСКД', 'РесурсСКД', 'ПараметрСКД'] "+
 			"ORDER BY kind, name LIMIT %d",
@@ -267,7 +267,7 @@ func (г *Граф) собратьЭлементыСКД(key string, локал�
 		return вБазе
 	}
 	if len(локальные) == 0 && г.корень != "" {
-		локальные = г.прочитатьЛокальныеСКД(г.префиксПутиОбъекта(key))
+		локальные = г.прочитатьЛокальныеСКД(г.префиксПутиОбъекта(ctx, key))
 	}
 	var итог []элементСКД
 	for _, скд := range локальные {
@@ -308,8 +308,8 @@ func (г *Граф) cfgObjectQueries(ctx context.Context, args map[string]any) (
 	full := mcp.Args(args).Bool("full", false)
 	limit, _ := mcp.Args(args).Int("limit", 20, 1, 100)
 
-	запросы, локальныеСКД := г.загрузитьЗапросыОбъекта(key, source, limit)
-	элементыСКД := г.собратьЭлементыСКД(key, локальныеСКД, 80)
+	запросы, локальныеСКД := г.загрузитьЗапросыОбъекта(ctx, key, source, limit)
+	элементыСКД := г.собратьЭлементыСКД(ctx, key, локальныеСКД, 80)
 
 	if len(запросы) == 0 && len(элементыСКД) == 0 {
 		return mcp.TextResult(fmt.Sprintf("у объекта %s не найдено запросов и схем СКД", key)), nil
@@ -343,9 +343,9 @@ type событиеФормыСводка struct {
 	Handler string `json:"handler,omitempty"`
 }
 
-func (г *Граф) собратьСобытияФормОбъекта(key string, limit int) []событиеФормыСводка {
+func (г *Граф) собратьСобытияФормОбъекта(ctx context.Context, key string, limit int) []событиеФормыСводка {
 	var rows []событиеФормыСводка
-	_ = г.к.Значение(fmt.Sprintf(
+	_ = г.к.ЗначениеКонтекст(ctx, fmt.Sprintf(
 		"SELECT form, kind, element, event, handler FROM cfg_form_event "+
 			"WHERE object = %s ORDER BY form, kind, element, event LIMIT %d",
 		запись("cfg_object", key), limit), &rows)
@@ -371,7 +371,7 @@ func (г *Граф) cfgObjectSummary(ctx context.Context, args map[string]any) (
 		fmt.Sprintf("SELECT in.key AS caller, via, places FROM cfg_use WHERE out = %s ORDER BY places DESC, caller LIMIT %d", куда, limit),
 		fmt.Sprintf("SELECT out.key AS callee, via, places FROM cfg_use WHERE in = %s ORDER BY places DESC, callee LIMIT %d", куда, limit),
 	}
-	ответы, err := г.к.Выполнить(strings.Join(запросы, ";\n"))
+	ответы, err := г.к.ВыполнитьКонтекст(ctx, strings.Join(запросы, ";\n"))
 	if err != nil {
 		return mcp.ErrorResult("запрос не выполнен: %v", err), nil
 	}
@@ -399,14 +399,14 @@ func (г *Граф) cfgObjectSummary(ctx context.Context, args map[string]any) (
 		декор(ответы[6].Result, &п.UseOut)
 	}
 
-	п.Queries = г.чтоЧитаетОбъектЗапросами(key, limit)
-	п.Readers = г.ктоЧитаетОбъектЗапросами(key, limit)
+	п.Queries = г.чтоЧитаетОбъектЗапросами(ctx, key, limit)
+	п.Readers = г.ктоЧитаетОбъектЗапросами(ctx, key, limit)
 	if г.корень != "" && strings.HasPrefix(key, "Документ.") {
 		имяДок := strings.TrimPrefix(key, "Документ.")
 		п.BasedOn = прочитатьBasedOn(filepath.Join(г.корень, "Documents", имяДок+".xml"))
 	}
 
-	п.Methods, _ = г.собратьМетодыОбъекта(key, "", false, limit)
+	п.Methods, _ = г.собратьМетодыОбъекта(ctx, key, "", false, limit)
 	виделЗадачу := map[string]bool{}
 	for _, м := range п.Methods {
 		for _, з := range м.Tasks {
@@ -418,12 +418,12 @@ func (г *Граф) cfgObjectSummary(ctx context.Context, args map[string]any) (
 	}
 	sort.Strings(п.Tasks)
 
-	if пас := г.загрузитьПаспортСвойств(key); пас != nil {
+	if пас := г.загрузитьПаспортСвойств(ctx, key); пас != nil {
 		п.StdAttrs = СтандартныеРеквизиты(пас)
 		п.VirtTables = ВиртуальныеТаблицы(пас)
 	}
-	п.FormEvents = г.собратьСобытияФормОбъекта(key, limit)
-	п.Rights = г.праваОбъекта(key, 30)
+	п.FormEvents = г.собратьСобытияФормОбъекта(ctx, key, limit)
+	п.Rights = г.праваОбъекта(ctx, key, 30)
 
 	return mcp.TextResult(рендерПаспортаMarkdown(п)), nil
 }
@@ -437,9 +437,9 @@ type правоРолиЗапись struct {
 	RLS       []string `json:"rls,omitempty"`
 }
 
-func (г *Граф) праваОбъекта(key string, limit int) []правоРолиЗапись {
+func (г *Граф) праваОбъекта(ctx context.Context, key string, limit int) []правоРолиЗапись {
 	var rows []правоРолиЗапись
-	_ = г.к.Значение(fmt.Sprintf(
+	_ = г.к.ЗначениеКонтекст(ctx, fmt.Sprintf(
 		"SELECT role_name AS role, object, set_for_new, rights, denied, rls FROM cfg_right "+
 			"WHERE object_key = %s ORDER BY role, object LIMIT %d",
 		кавычка(key), limit), &rows)
@@ -477,7 +477,7 @@ func (г *Граф) cfgRoleRights(ctx context.Context, args map[string]any) (*mc
 	запрос := fmt.Sprintf(
 		"SELECT role_name AS role, object, set_for_new, rights, denied, rls FROM cfg_right WHERE %s ORDER BY role, object LIMIT %d",
 		strings.Join(где, " AND "), лимит)
-	if err := г.к.Значение(запрос, &rows); err != nil {
+	if err := г.к.ЗначениеКонтекст(ctx, запрос, &rows); err != nil {
 		return mcp.ErrorResult("поиск прав ролей: %v", err), nil
 	}
 	if len(rows) == 0 {

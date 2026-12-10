@@ -41,7 +41,7 @@ func (г *Граф) queryGuide(ctx context.Context, args map[string]any) (*mcp.T
 	switch {
 	case раздел != "":
 		// Точный раздел плюс его подразделы: методика не помещается в заголовок.
-		return г.выполнить(
+		return г.выполнить(ctx,
 			шаг{"раздел " + раздел, fmt.Sprintf(
 				"SELECT number, title, depth, words, code_count, "+
 					"body, code, ref.title AS grammar "+
@@ -78,7 +78,7 @@ func (г *Граф) queryGuide(ctx context.Context, args map[string]any) (*mcp.T
 					i+1, условие, лимит),
 			})
 		}
-		return г.выполнить(шаги...), nil
+		return г.выполнить(ctx, шаги...), nil
 	}
 
 	return mcp.ErrorResult(
@@ -168,7 +168,7 @@ func (г *Граф) queryExamples(ctx context.Context, args map[string]any) (*mc
 			"нужен table (например РегистрНакопления.ТоварыНаСкладах), " +
 				"q (слово в тексте запроса) или feature (temp, sub, uni)"), nil
 	}
-	return г.выполнить(шаги...), nil
+	return г.выполнить(ctx, шаги...), nil
 }
 
 // условиеПоиска строит условие полнотекста по нескольким словам.

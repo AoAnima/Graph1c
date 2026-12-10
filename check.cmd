@@ -11,7 +11,7 @@ if errorlevel 1 exit /b 1
 go test ./...
 if errorlevel 1 exit /b 1
 
-go test -race ./internal/web ./internal/ops ./internal/store ./internal/mcp
+go test -race ./internal/web ./internal/ops ./internal/store ./internal/mcp ./internal/neterr ./cmd/graph1c-mcp-stdio
 if errorlevel 1 exit /b 1
 
 echo OK

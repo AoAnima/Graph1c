@@ -444,12 +444,12 @@ type шаг struct {
 // Отдельные вызовы Выполнить здесь были бы неверны: он возвращает ответы по
 // операторам, и если взять только первый, все остальные данные просто
 // теряются — карточка объекта возвращала одно поле вместо связей.
-func (г *Граф) выполнить(шаги ...шаг) *mcp.ToolResult {
+func (г *Граф) выполнить(ctx context.Context, шаги ...шаг) *mcp.ToolResult {
 	var части []string
 	for _, ш := range шаги {
 		части = append(части, ш.текст)
 	}
-	ответы, err := г.к.Выполнить(strings.Join(части, ";\n"))
+	ответы, err := г.к.ВыполнитьКонтекст(ctx, strings.Join(части, ";\n"))
 	if err != nil {
 		return mcp.ErrorResult("запрос не выполнен: %v", err)
 	}
@@ -605,7 +605,7 @@ func (г *Граф) cfgObjectFind(ctx context.Context, args map[string]any) (*mc
 	limit, _ := mcp.Args(args).Int("limit", 20, 1, 200)
 
 	if q == "" {
-		return г.выполнить(шаг{"объекты", fmt.Sprintf(
+		return г.выполнить(ctx, шаг{"объекты", fmt.Sprintf(
 			"SELECT key, type, name, syn, in_count, out_count, modules, defined, calls "+
 				"FROM cfg_object WHERE type = %s ORDER BY calls DESC, name LIMIT %d",
 			кавычка(вид), limit)}), nil
@@ -626,7 +626,7 @@ func (г *Граф) cfgObjectFind(ctx context.Context, args map[string]any) (*mc
 		Defined  int    `json:"defined"`
 		Calls    int    `json:"calls"`
 	}
-	if err := г.к.Значение(
+	if err := г.к.ЗначениеКонтекст(ctx,
 		"SELECT key, type, name, syn, in_count, out_count, modules, defined, calls FROM cfg_object"+где,
 		&все); err != nil {
 		return mcp.ErrorResult("поиск объектов: %v", err), nil
@@ -717,16 +717,16 @@ func (г *Граф) cfgObjectCard(ctx context.Context, args map[string]any) (*mc
 		)
 	}
 
-	рез := г.выполнить(шаги...)
+	рез := г.выполнить(ctx, шаги...)
 	if через != "" || рез.IsError || len(рез.Content) == 0 {
 		return рез, nil
 	}
 	var доп []string
-	if читает := г.чтоЧитаетОбъектЗапросами(key, limit); len(читает) > 0 {
+	if читает := г.чтоЧитаетОбъектЗапросами(ctx, key, limit); len(читает) > 0 {
 		b, _ := json.MarshalIndent(читает, "", "  ")
 		доп = append(доп, fmt.Sprintf("### что читает объект запросами (cfg_query_text)\n%s", b))
 	}
-	if читатели := г.ктоЧитаетОбъектЗапросами(key, limit); len(читатели) > 0 {
+	if читатели := г.ктоЧитаетОбъектЗапросами(ctx, key, limit); len(читатели) > 0 {
 		b, _ := json.MarshalIndent(читатели, "", "  ")
 		доп = append(доп, fmt.Sprintf("### кто читает объект запросами (cfg_query_text)\n%s", b))
 	}
@@ -759,7 +759,7 @@ func (г *Граф) cfgMethodFind(ctx context.Context, args map[string]any) (*mc
 			break
 		}
 	}
-	return г.выполнить(шаг{"методы", fmt.Sprintf(
+	return г.выполнить(ctx, шаг{"методы", fmt.Sprintf(
 		"SELECT name, kind, builtin, calls, declared FROM cfg_method "+
 			"WHERE %s ORDER BY calls DESC, name LIMIT %d",
 		strings.Join(условия, " OR "), limit)}), nil
@@ -774,7 +774,7 @@ func (г *Граф) cfgMethodCard(ctx context.Context, args map[string]any) (*mc
 	limit, _ := mcp.Args(args).Int("limit", 30, 1, 500)
 	куда := запись("cfg_method", name)
 
-	return г.выполнить(
+	return г.выполнить(ctx,
 		шаг{"метод", fmt.Sprintf(
 			"SELECT name, kind, builtin, calls, declared FROM cfg_method WHERE name = %s",
 			кавычка(name))},
@@ -807,7 +807,7 @@ func (г *Граф) cfgMethodNeighbors(ctx context.Context, args map[string]any)
 		var пути []struct {
 			Path string `json:"path"`
 		}
-		if err := г.к.Значение(fmt.Sprintf(
+		if err := г.к.ЗначениеКонтекст(ctx, fmt.Sprintf(
 			"SELECT path FROM cfg_module WHERE owner = %s", запись("cfg_object", объект)), &пути); err != nil {
 			return mcp.ErrorResult("поиск модулей объекта %s: %v", объект, err), nil
 		}
@@ -821,7 +821,7 @@ func (г *Граф) cfgMethodNeighbors(ctx context.Context, args map[string]any)
 		фильтрМодуля = " AND (" + strings.Join(условия, " OR ") + ")"
 	}
 
-	return г.выполнить(
+	return г.выполнить(ctx,
 		шаг{"метод вызывает (исходящие рёбра)", fmt.Sprintf(
 			"SELECT out.name AS peer, count() AS edges FROM cfg_call "+
 				"WHERE in = %s%s GROUP BY peer ORDER BY edges DESC LIMIT %d", куда, фильтрМодуля, limit)},
@@ -857,7 +857,7 @@ func (г *Граф) cfgMethodUsage(ctx context.Context, args map[string]any) (*m
 	}
 	куда := запись("cfg_method", имя)
 
-	return г.выполнить(
+	return г.выполнить(ctx,
 		шаг{"объявлено — объект, модуль, строка", fmt.Sprintf(
 			"SELECT module.owner.key AS object, module.path AS path, line, kind "+
 				"FROM cfg_declaration WHERE method = %s ORDER BY path, line", куда)},
@@ -888,19 +888,19 @@ func (г *Граф) cfgObjectModules(ctx context.Context, args map[string]any) (
 	}
 	key = нормализоватьКлюч(key)
 	куда := запись("cfg_object", key)
-	return г.выполнить(шаг{"модули", fmt.Sprintf(
+	return г.выполнить(ctx, шаг{"модули", fmt.Sprintf(
 		"SELECT path, kind, name, hash FROM cfg_module WHERE owner = %s "+
 			"ORDER BY kind, path", куда)}), nil
 }
 
 // ребро — одна связь в графе зависимостей.
 type ребро struct {
-	От     string `json:"from"`
-	Куда   string `json:"to"`
-	Через  string `json:"via"`
-	Имя    string `json:"name,omitempty"`
-	Места  int    `json:"places,omitempty"`
-	Вид    string `json:"kind"` // ref | use
+	От    string `json:"from"`
+	Куда  string `json:"to"`
+	Через string `json:"via"`
+	Имя   string `json:"name,omitempty"`
+	Места int    `json:"places,omitempty"`
+	Вид   string `json:"kind"` // ref | use
 }
 
 // cfgObjectGraph обходит граф от объекта на заданную глубину.
@@ -961,7 +961,7 @@ func (г *Граф) cfgObjectGraph(ctx context.Context, args map[string]any) (*m
 				Через string `json:"via"`
 				Имя   string `json:"name"`
 			}
-			if err := г.к.Значение(fmt.Sprintf(
+			if err := г.к.ЗначениеКонтекст(ctx, fmt.Sprintf(
 				"SELECT in.key AS from, out.key AS to, via, name FROM cfg_ref WHERE %s LIMIT %d",
 				условиеIn, максРёбер), &строки); err != nil {
 				return mcp.ErrorResult("обход cfg_ref (out): %v", err), nil
@@ -979,7 +979,7 @@ func (г *Граф) cfgObjectGraph(ctx context.Context, args map[string]any) (*m
 				Через string `json:"via"`
 				Имя   string `json:"name"`
 			}
-			if err := г.к.Значение(fmt.Sprintf(
+			if err := г.к.ЗначениеКонтекст(ctx, fmt.Sprintf(
 				"SELECT in.key AS from, out.key AS to, via, name FROM cfg_ref WHERE %s LIMIT %d",
 				условиеOut, максРёбер), &строки); err != nil {
 				return mcp.ErrorResult("обход cfg_ref (in): %v", err), nil
@@ -997,7 +997,7 @@ func (г *Граф) cfgObjectGraph(ctx context.Context, args map[string]any) (*m
 				Через string `json:"via"`
 				Места int    `json:"places"`
 			}
-			if err := г.к.Значение(fmt.Sprintf(
+			if err := г.к.ЗначениеКонтекст(ctx, fmt.Sprintf(
 				"SELECT in.key AS from, out.key AS to, via, places FROM cfg_use WHERE %s LIMIT %d",
 				условиеIn, максРёбер), &строки); err != nil {
 				return mcp.ErrorResult("обход cfg_use (out): %v", err), nil
@@ -1015,7 +1015,7 @@ func (г *Граф) cfgObjectGraph(ctx context.Context, args map[string]any) (*m
 				Через string `json:"via"`
 				Места int    `json:"places"`
 			}
-			if err := г.к.Значение(fmt.Sprintf(
+			if err := г.к.ЗначениеКонтекст(ctx, fmt.Sprintf(
 				"SELECT in.key AS from, out.key AS to, via, places FROM cfg_use WHERE %s LIMIT %d",
 				условиеOut, максРёбер), &строки); err != nil {
 				return mcp.ErrorResult("обход cfg_use (in): %v", err), nil
@@ -1081,7 +1081,7 @@ func (г *Граф) cfgObjectMembers(ctx context.Context, args map[string]any) (
 
 	case ключ != "":
 		запись := запись("cfg_object", ключ)
-		рез := г.выполнить(
+		рез := г.выполнить(ctx,
 			шаг{"объект", "SELECT name, syn, type, modules, defined, calls " +
 				"FROM cfg_object WHERE id = " + запись},
 			шаг{"состав — реквизиты, измерения, ресурсы, табличные части, формы, " +
@@ -1093,7 +1093,7 @@ func (г *Граф) cfgObjectMembers(ctx context.Context, args map[string]any) (
 				запись, лимит)},
 		)
 		if !рез.IsError && len(рез.Content) > 0 {
-			if доп := г.форматироватьСтандартИВирт(ключ); len(доп) > 0 {
+			if доп := г.форматироватьСтандартИВирт(ctx, ключ); len(доп) > 0 {
 				рез.Content[0].Text += "\n\n" + strings.Join(доп, "\n\n")
 			}
 		}
@@ -1103,7 +1103,7 @@ func (г *Граф) cfgObjectMembers(ctx context.Context, args map[string]any) (
 		// Поиск по имени идёт по индексу cfg_member_name, поэтому дешёвый.
 		// Совпадение точное, а не по подстроке: иначе «Сумма» находит
 		// «СуммаНДС» и молча путает разные реквизиты.
-		return г.выполнить(
+		return г.выполнить(ctx,
 			шаг{"у каких объектов есть такой член", fmt.Sprintf(
 				"SELECT object.key AS object, kind, name, type FROM cfg_member "+
 					"WHERE name = %s ORDER BY object LIMIT %d", кавычка(член), лимит)},
@@ -1151,7 +1151,7 @@ func (г *Граф) helpSearch(ctx context.Context, args map[string]any) (*mcp.T
 		Смещения2 смещенияДвижка `json:"off2"`
 		Тело      string         `json:"body"`
 	}
-	if err := г.к.Значение(запросПоиска(q, где, корпус, лимит), &строки); err != nil {
+	if err := г.к.ЗначениеКонтекст(ctx, запросПоиска(q, где, корпус, лимит), &строки); err != nil {
 		return mcp.ErrorResult("поиск по справке: %v", err), nil
 	}
 	if len(строки) == 0 {
@@ -1456,7 +1456,7 @@ func (г *Граф) cfgHelp(ctx context.Context, args map[string]any) (*mcp.Tool
 	if i := strings.LastIndex(имя, "."); i > 0 {
 		имя = имя[i+1:]
 	}
-	return г.выполнить(
+	return г.выполнить(ctx,
 		шаг{"описания", fmt.Sprintf(
 			"SELECT base, member, doc.since, doc.body FROM cfg_alias "+
 				"WHERE member = %s AND space = 'platform' AND doc != NONE "+
@@ -1475,13 +1475,13 @@ func (г *Граф) cfgMethodSearch(ctx context.Context, args map[string]any) (*
 	условие := fmt.Sprintf(
 		"SELECT name, body FROM cfg_method WHERE body @@ %s LIMIT %d", кавычка(q), limit)
 
-	ответы, err := г.к.Выполнить(условие)
+	ответы, err := г.к.ВыполнитьКонтекст(ctx, условие)
 	if err != nil {
 		// Fallback: если полнотекстовый поиск не работает, используем CONTAINS
 		условие = fmt.Sprintf(
 			"SELECT name, body FROM cfg_method WHERE string::contains(string::lowercase(body), %s) LIMIT %d",
 			кавычка(strings.ToLower(q)), limit)
-		ответы, err = г.к.Выполнить(условие)
+		ответы, err = г.к.ВыполнитьКонтекст(ctx, условие)
 		if err != nil {
 			return mcp.ErrorResult("запрос не выполнен: %v", err), nil
 		}
@@ -1510,7 +1510,7 @@ func (г *Граф) cfgMethodSearch(ctx context.Context, args map[string]any) (*
 		Path   string `json:"path"`
 		Line   int    `json:"line"`
 	}
-	if err := г.к.Значение(fmt.Sprintf(
+	if err := г.к.ЗначениеКонтекст(ctx, fmt.Sprintf(
 		"SELECT method.name AS name, module.owner.key AS object, module.path AS path, line "+
 			"FROM cfg_declaration WHERE %s ORDER BY path, line", strings.Join(фильтры, " OR ")),
 		&объявления); err == nil {
@@ -1578,7 +1578,7 @@ func (г *Граф) cfgMethodSource(ctx context.Context, args map[string]any) (*
 			Object string `json:"object"`
 			Line   int    `json:"line"`
 		}
-		if err := г.к.Значение(fmt.Sprintf(
+		if err := г.к.ЗначениеКонтекст(ctx, fmt.Sprintf(
 			"SELECT module.path AS path, module.owner.key AS object, line "+
 				"FROM cfg_declaration WHERE %s ORDER BY path, line", strings.Join(где, " AND ")),
 			&места); err != nil {
@@ -1617,7 +1617,7 @@ func (г *Граф) cfgMethodSource(ctx context.Context, args map[string]any) (*
 		Body     string `json:"body"`
 		Declared int    `json:"declared"`
 	}
-	if err := г.к.Значение(fmt.Sprintf(
+	if err := г.к.ЗначениеКонтекст(ctx, fmt.Sprintf(
 		"SELECT body, declared FROM cfg_method WHERE id = %s", куда), &строки); err == nil &&
 		len(строки) > 0 && строки[0].Body != "" {
 		предупр := ""
