@@ -990,7 +990,7 @@ async function загрузитьИсточникГлавы8() {
     if (!ответ.ok || !данные.ok) {
       throw new Error(данные.error || ("HTTP " + ответ.status));
     }
-    if (данные.source) {
+    if (данные.source && !данные.uploadedFiles) {
       if (поле) поле.value = данные.source;
       последнийИсточникГлавы8 = данные.source;
     }
