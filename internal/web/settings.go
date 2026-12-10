@@ -18,6 +18,7 @@ type НастройкиПанели struct {
 	КаталогВыгрузки1С string `json:"dumpDir,omitempty"`
 	РежимВыгрузки1С   string `json:"dumpMode,omitempty"`
 	РежимОбновления1С string `json:"updateMode,omitempty"`
+	ПутьИсточникаГлавы8 string `json:"guideSource,omitempty"`
 }
 
 // ПутьНастроекРядомСБинарём возвращает путь к JSON-файлу настроек рядом с исполняемым файлом.
