@@ -10,45 +10,45 @@ import (
 
 // ПрогрессОперации описывает структурированный прогресс выполняемой операции.
 type ПрогрессОперации struct {
-	Фаза            string            `json:"phase"`
-	ФазаНазвание    string            `json:"phaseLabel"`
-	Текущее         int               `json:"current"`
-	Всего           int               `json:"total"`
-	ПроцентФазы     float64           `json:"percent"`
-	ОбщийПроцент    float64           `json:"overallPercent"`
-	Сообщение       string            `json:"message,omitempty"`
-	Начало          string            `json:"startedAt,omitempty"`
-	Обновлено       string            `json:"updatedAt,omitempty"`
-	ПрошлоСекунд    int64             `json:"elapsedSeconds"`
-	ЭТАСекунд       *int64            `json:"etaSeconds"`
-	Счётчики        map[string]int    `json:"counters,omitempty"`
-	Фазы            []СостояниеФазы   `json:"phases,omitempty"`
-	Неопределённый  bool              `json:"indeterminate"`
+	Фаза           string          `json:"phase"`
+	ФазаНазвание   string          `json:"phaseLabel"`
+	Текущее        int             `json:"current"`
+	Всего          int             `json:"total"`
+	ПроцентФазы    float64         `json:"percent"`
+	ОбщийПроцент   float64         `json:"overallPercent"`
+	Сообщение      string          `json:"message,omitempty"`
+	Начало         string          `json:"startedAt,omitempty"`
+	Обновлено      string          `json:"updatedAt,omitempty"`
+	ПрошлоСекунд   int64           `json:"elapsedSeconds"`
+	ЭТАСекунд      *int64          `json:"etaSeconds"`
+	Счётчики       map[string]int  `json:"counters,omitempty"`
+	Фазы           []СостояниеФазы `json:"phases,omitempty"`
+	Неопределённый bool            `json:"indeterminate"`
 }
 
 // СостояниеФазы описывает состояние одной фазы.
 type СостояниеФазы struct {
-	Код       string `json:"code"`
-	Название  string `json:"label"`
-	Статус    string `json:"status"` // pending|running|done|error|skipped
-	Текущее   int    `json:"current,omitempty"`
-	Всего     int    `json:"total,omitempty"`
+	Код       string  `json:"code"`
+	Название  string  `json:"label"`
+	Статус    string  `json:"status"` // pending|running|done|error|skipped
+	Текущее   int     `json:"current,omitempty"`
+	Всего     int     `json:"total,omitempty"`
 	Процент   float64 `json:"percent,omitempty"`
-	Сообщение string `json:"message,omitempty"`
+	Сообщение string  `json:"message,omitempty"`
 }
 
 // ЗаписьИсторииОперации хранит итог завершённой операции.
 type ЗаписьИсторииОперации struct {
-	ID             string            `json:"id"`
-	Операция       string            `json:"op"`
-	Код            int               `json:"code"`
-	Ошибка         string            `json:"error,omitempty"`
-	Начало         string            `json:"started"`
-	Конец          string            `json:"finished"`
-	ДлительностьС  int64             `json:"durationSeconds"`
-	Счётчики       map[string]int    `json:"counters,omitempty"`
-	ОбщийПроцент   float64           `json:"overallPercent"`
-	Фаза           string            `json:"phase,omitempty"`
+	ID            string         `json:"id"`
+	Операция      string         `json:"op"`
+	Код           int            `json:"code"`
+	Ошибка        string         `json:"error,omitempty"`
+	Начало        string         `json:"started"`
+	Конец         string         `json:"finished"`
+	ДлительностьС int64          `json:"durationSeconds"`
+	Счётчики      map[string]int `json:"counters,omitempty"`
+	ОбщийПроцент  float64        `json:"overallPercent"`
+	Фаза          string         `json:"phase,omitempty"`
 }
 
 // ХранилищеИсторииОпераций хранит историю прогонов в JSON-файле.
@@ -265,6 +265,22 @@ func фазыПоУмолчанию(имяОперации string) []Состо�
 			поКоду("graph", "Построение графа"),
 			поКоду("finalize", "Счётчики и проверка"),
 		}
+	case "ingest":
+		return []СостояниеФазы{
+			поКоду("prepare", "Снос и схема"),
+			поКоду("read", "Чтение выгрузки"),
+			поКоду("objects", "Объекты и связи"),
+			поКоду("modules", "Разбор модулей"),
+			поКоду("finalize", "Счётчики и проверка"),
+		}
+	case "recreate-db":
+		return []СостояниеФазы{
+			поКоду("prepare", "Пересоздание базы"),
+			поКоду("read", "Чтение выгрузки"),
+			поКоду("objects", "Объекты и связи"),
+			поКоду("modules", "Разбор модулей"),
+			поКоду("finalize", "Счётчики и проверка"),
+		}
 	default:
 		return []СостояниеФазы{поКоду("run", "Выполнение")}
 	}
@@ -286,6 +302,31 @@ func (р *Руководитель) ИсторияОпераций(лимит in
 		return nil
 	}
 	return хранилище.Список(лимит)
+}
+
+// копияПрогресса делает независимый снимок прогресса для отдачи в HTTP.
+//
+// Отдавать указатель нельзя: прогон продолжает менять прогресс под своим
+// мьютексом, а HTTP-ответ кодирует JSON уже после снятия блокировки.
+func копияПрогресса(п *ПрогрессОперации) *ПрогрессОперации {
+	if п == nil {
+		return nil
+	}
+	копия := *п
+	if п.ЭТАСекунд != nil {
+		значение := *п.ЭТАСекунд
+		копия.ЭТАСекунд = &значение
+	}
+	if п.Счётчики != nil {
+		копия.Счётчики = make(map[string]int, len(п.Счётчики))
+		for имя, значение := range п.Счётчики {
+			копия.Счётчики[имя] = значение
+		}
+	}
+	if п.Фазы != nil {
+		копия.Фазы = append([]СостояниеФазы(nil), п.Фазы...)
+	}
+	return &копия
 }
 
 func (п *ПрогрессОперации) пересчитатьОбщий() {

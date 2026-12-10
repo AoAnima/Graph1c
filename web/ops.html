@@ -533,7 +533,13 @@ function нарисовать(операции, занято) {
       кнопка.id = "загрузитьГлаву8";
       кнопка.textContent = "Импортировать";
       кнопка.disabled = Boolean(занято);
-      кнопка.onclick = () => загрузитьИсточникГлавы8();
+      кнопка.onclick = () => {
+        if (typeof загрузитьИсточникГлавы8 === "function") {
+          загрузитьИсточникГлавы8();
+        } else {
+          alert("Импорт источника не загружен: обновите страницу.");
+        }
+      };
       карточка.append(тело, кнопка);
       список.appendChild(карточка);
       if (последнийИсточникГлавы8) {
@@ -746,6 +752,15 @@ async function опросить() {
     }
     журнал.textContent = (данные.log || []).join("\n");
     журнал.scrollTop = журнал.scrollHeight;
+    // Последняя строка журнала — рядом с прогрессом: иначе человек смотрит
+    // на пустую полосу и не видит, что операция давно работает.
+    const строкиЖурнала = данные.log || [];
+    const статусПрогресса = document.getElementById("progress-status");
+    if (статусПрогресса) {
+      статусПрогресса.textContent = строкиЖурнала.length
+        ? строкиЖурнала[строкиЖурнала.length - 1]
+        : "";
+    }
 
     if (!данные.running) {
       сказать(итог(данные), данные.code === 0 ? "хорошо" : "плохо");
@@ -866,7 +881,7 @@ function renderProgress(task) {
   const bar = document.getElementById('progress-bar');
   const fill = document.getElementById('progress-bar-fill');
   if (!title) return;
-  if (!task) { title.textContent='Нет активной операции.'; meta.textContent=''; counters.textContent=''; phases.innerHTML=''; bar.classList.remove('indeterminate'); fill.style.width='0%'; return; }
+  if (!task) { title.textContent='Нет активной операции.'; meta.textContent=''; counters.textContent=''; phases.innerHTML=''; bar.classList.remove('indeterminate'); fill.style.width='0%'; const s=document.getElementById('progress-status'); if (s) s.textContent=''; return; }
   const p = task.progress || {};
   const pct = Math.max(0, Math.min(100, p.overallPercent || 0));
   const indet = !!(p.indeterminate || (!p.total && p.phase==='dump'));
@@ -966,6 +981,10 @@ async function загрузитьИсточникГлавы8() {
     if (!el) return;
     el.addEventListener('change', запуститьАвтоОценку);
   });
+
+  // Функция объявлена внутри IIFE, а кнопку создаёт другой скрипт — без
+  // экспорта в window обработчик падал с ReferenceError при клике.
+  window.загрузитьИсточникГлавы8 = загрузитьИсточникГлавы8;
 })();
 </script>
 
