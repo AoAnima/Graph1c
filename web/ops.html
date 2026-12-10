@@ -1,279 +1,385 @@
 <!DOCTYPE html>
-<html lang="ru">
+<html lang="ru" data-theme="dark">
 <head>
 <meta charset="utf-8">
-<title>Операции — graph1c</title>
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Операции - graph1c</title>
 <style>
   :root {
-    --фон: #14161a; --плашка: #1d2026; --рамка: #2b2f38; --текст: #dfe3ea;
-    --тусклый: #8b93a3; --акцент: #5aa9e6; --хорошо: #4caf7d;
-    --плохо: #e0645f; --пишет: #e0a85f; --сносит: #e06a5f;
+    --radius: 14px;
+    --gap: 14px;
+    --transition: .18s ease;
+  }
+  :root[data-theme="dark"] {
+    /* Synthwave84 */
+    --bg: #1a1026;
+    --bg2: #241b2f;
+    --panel: #262335;
+    --panel2: #2f2942;
+    --border: #4a3a63;
+    --text: #f2e9ff;
+    --muted: #b8a7d1;
+    --accent: #ff7edb;
+    --accent2: #36f9f6;
+    --accent3: #fede5d;
+    --ok: #72f1b8;
+    --warn: #fede5d;
+    --bad: #fe4450;
+    --input-bg: #1f1a2e;
+    --shadow: 0 10px 30px rgba(0,0,0,.35);
+    --glow: 0 0 0 1px rgba(255,126,219,.15), 0 0 24px rgba(54,249,246,.06);
+    --bar-a: #ff7edb;
+    --bar-b: #36f9f6;
+  }
+  :root[data-theme="light"] {
+    /* Pastel light blue */
+    --bg: #f3f8ff;
+    --bg2: #eaf3ff;
+    --panel: #ffffff;
+    --panel2: #f7fbff;
+    --border: #d6e6f7;
+    --text: #24344a;
+    --muted: #627894;
+    --accent: #4d8fd6;
+    --accent2: #6aa9e9;
+    --accent3: #8bbce8;
+    --ok: #3f9d6a;
+    --warn: #d79a2b;
+    --bad: #d95f6a;
+    --input-bg: #fbfdff;
+    --shadow: 0 8px 24px rgba(77, 122, 168, .10);
+    --glow: 0 0 0 1px rgba(106,169,233,.12);
+    --bar-a: #6aa9e9;
+    --bar-b: #9fd0ff;
   }
   * { box-sizing: border-box; }
-  body {
-    margin: 0; padding: 24px; background: var(--фон); color: var(--текст);
-    font: 14px/1.5 "Segoe UI", system-ui, sans-serif;
-  }
-  h1 { font-size: 20px; margin: 0 0 4px; font-weight: 600; }
-  .подсказка { color: var(--тусклый); margin: 0 0 20px; max-width: 70ch; }
+  body { margin:0; font-family: Inter, Segoe UI, Arial, sans-serif; background: linear-gradient(180deg, var(--bg), var(--bg2)); color:var(--text); min-height:100vh; }
+  a { color: var(--accent2); }
+  .page { max-width: 1680px; margin: 0 auto; padding: 20px; }
+  .topbar { display:flex; justify-content:space-between; align-items:flex-start; gap:16px; margin-bottom:18px; }
+  .title h1 { margin:0; font-size:30px; letter-spacing:.02em; }
+  .title p { margin:6px 0 0; color:var(--muted); max-width:980px; line-height:1.45; }
+  .topbar-actions { display:flex; gap:10px; align-items:center; flex-wrap:wrap; }
+  .theme-switch { display:flex; background:var(--panel); border:1px solid var(--border); border-radius:999px; padding:4px; gap:4px; box-shadow:var(--glow); }
+  .theme-switch button { border:0; background:transparent; color:var(--muted); padding:8px 14px; border-radius:999px; cursor:pointer; font-weight:600; }
+  .theme-switch button.active { background:linear-gradient(135deg, var(--accent), var(--accent2)); color:#1a1026; }
+  :root[data-theme="light"] .theme-switch button.active { color:white; }
+  .link-btn { display:inline-flex; align-items:center; padding:10px 14px; border-radius:10px; border:1px solid var(--border); background:var(--panel); color:var(--text); text-decoration:none; }
 
-  .состояние { display: grid; grid-template-columns: repeat(auto-fit, minmax(220px, 1fr)); gap: 10px; margin: 0 0 16px; }
-  .карточка { background: var(--плашка); border: 1px solid var(--рамка); border-radius: 8px; padding: 10px 12px; }
-  .карточка .название { font-size: 11px; color: var(--тусклый); text-transform: uppercase; letter-spacing: .4px; margin-bottom: 4px; }
-  .карточка .значение { font-size: 14px; }
-  .бейдж { display: inline-block; padding: 2px 8px; border-radius: 999px; font-size: 12px; border: 1px solid var(--рамка); }
-  .бейдж.ok { color: #b7f0d2; background: rgba(76,175,125,.12); border-color: rgba(76,175,125,.35); }
-  .бейдж.warn { color: #ffe0a6; background: rgba(224,168,95,.12); border-color: rgba(224,168,95,.35); }
-  .бейдж.bad { color: #ffb8b5; background: rgba(224,100,95,.12); border-color: rgba(224,100,95,.35); }
-  .бейдж.muted { color: var(--тусклый); background: rgba(139,147,163,.08); }
-  .мелко { color: var(--тусклый); font-size: 12px; margin-top: 4px; white-space: pre-wrap; }
-  .строка { display: flex; gap: 16px; align-items: flex-start; flex-wrap: wrap; }
-  .колонка { flex: 1 1 420px; min-width: 360px; }
+  .bento { display:grid; gap:var(--gap); }
+  .row1 { grid-template-columns: repeat(3, minmax(0, 1fr)); margin-bottom:var(--gap); }
+  .row2 { grid-template-columns: repeat(4, minmax(0, 1fr)); margin-bottom:var(--gap); }
+  .row3 { grid-template-columns: minmax(0, 1.5fr) minmax(0, 1fr); }
+  .card { background:var(--panel); border:1px solid var(--border); border-radius:var(--radius); padding:16px; box-shadow:var(--shadow); min-width:0; }
+  .card h2 { margin:0; font-size:16px; letter-spacing:.01em; }
+  .card-head { display:flex; justify-content:space-between; align-items:center; gap:10px; margin-bottom:12px; flex-wrap:wrap; }
+  .muted { color:var(--muted); font-size:12px; }
+  .big { font-size:24px; font-weight:700; margin-top:6px; }
+  .status-pill { display:inline-flex; align-items:center; gap:6px; padding:5px 10px; border-radius:999px; font-size:12px; font-weight:700; border:1px solid var(--border); background:var(--panel2); }
+  .status-pill.ok { color:var(--ok); }
+  .status-pill.warn { color:var(--warn); }
+  .status-pill.bad { color:var(--bad); }
 
-    label { display: block; font-size: 12px; color: var(--тусклый); margin: 0 0 4px; }
-  input[type=text], input[type=password], select {
-    width: 100%; padding: 8px 10px; background: var(--плашка);
-    border: 1px solid var(--рамка); border-radius: 6px; color: var(--текст);
-    font: inherit; margin-bottom: 14px;
-  }
-  input[type=text]:focus, input[type=password]:focus, select:focus { outline: none; border-color: var(--акцент); }
-  select { cursor: pointer; appearance: none; -webkit-appearance: none;
-    background-image: linear-gradient(45deg, transparent 50%, var(--тусклый) 50%), linear-gradient(135deg, var(--тусклый) 50%, transparent 50%);
-    background-position: calc(100% - 14px) 50%, calc(100% - 9px) 50%;
-    background-size: 5px 5px, 5px 5px; background-repeat: no-repeat; padding-right: 28px; }
-  select option { background: #151a22; color: var(--текст); }
-  .метка-с-вопросом { display:flex; align-items:center; gap:8px; margin: 0 0 4px; }
-  .метка-с-вопросом label { margin:0; }
-  .кнопка-вопрос {
-    width: 20px; height: 20px; padding: 0; border-radius: 50%;
-    border: 1px solid var(--рамка); background: #1a2030; color: var(--акцент);
-    font-size: 12px; font-weight: 700; line-height: 18px; text-align: center;
-    cursor: pointer; flex: 0 0 auto;
-  }
-  .кнопка-вопрос:hover { border-color: var(--акцент); background: #1e2a3a; }
-  .модалка-фон {
-    display: none; position: fixed; inset: 0; background: rgba(0,0,0,.55);
-    z-index: 1000; align-items: center; justify-content: center; padding: 16px;
-  }
-  .модалка-фон.показана { display: flex; }
-  .модалка {
-    background: var(--плашка); border: 1px solid var(--рамка); border-radius: 10px;
-    max-width: 640px; width: 100%; padding: 16px 18px; box-shadow: 0 10px 30px rgba(0,0,0,.35);
-  }
-  .модалка h3 { margin: 0 0 10px; font-size: 15px; }
-  .модалка p { margin: 0 0 10px; color: var(--текст); font-size: 13px; }
-  .модалка ul { margin: 0 0 12px 18px; padding: 0; }
-  .модалка li { margin: 6px 0; font-size: 13px; color: var(--текст); }
-  .модалка .мутно { color: var(--тусклый); }
-  .модалка .действия { display:flex; justify-content:flex-end; margin-top: 12px; }
+  /* row 1 stats */
+  #dbstats { display:grid; grid-template-columns:repeat(3, minmax(0,1fr)); gap:10px; margin-top:10px; }
+  .dbcard { background:var(--panel2); border:1px solid var(--border); border-radius:12px; padding:10px 12px; }
+  .dbcard .k { font-size:11px; color:var(--muted); text-transform:uppercase; letter-spacing:.05em; }
+  .dbcard .v { font-size:24px; font-weight:700; margin-top:4px; }
+  .fullness { display:inline-block; padding:5px 10px; border-radius:999px; font-size:12px; font-weight:700; border:1px solid var(--border); }
+  .fullness.ready { color:var(--ok); background:rgba(114,241,184,.08); }
+  .fullness.partial { color:var(--warn); background:rgba(254,222,93,.08); }
+  .fullness.empty, .fullness.broken { color:var(--bad); background:rgba(254,68,80,.08); }
+  :root[data-theme="light"] .fullness.ready { background:#edf9f2; }
+  :root[data-theme="light"] .fullness.partial { background:#fff8e8; }
+  :root[data-theme="light"] .fullness.empty, :root[data-theme="light"] .fullness.broken { background:#fff1f2; }
 
-  .операция {
-    background: var(--плашка); border: 1px solid var(--рамка);
-    border-radius: 8px; padding: 12px 14px; margin-bottom: 8px;
-    display: flex; gap: 12px; align-items: center;
-  }
-  .операция.идёт { border-color: var(--акцент); }
-  .тело { flex: 1; min-width: 0; }
-  .заголовок { font-weight: 600; }
-  .описание { color: var(--тусклый); font-size: 13px; margin-top: 2px; }
-  .метки { margin-top: 6px; display: flex; gap: 6px; flex-wrap: wrap; }
-  .метка {
-    font-size: 11px; padding: 2px 7px; border-radius: 10px;
-    border: 1px solid var(--рамка); color: var(--тусклый);
-  }
-  .метка.безопасно { color: var(--хорошо); border-color: var(--хорошо); }
-  .метка.пишет    { color: var(--пишет); border-color: var(--пишет); }
-  .метка.сносит   { color: var(--сносит); border-color: var(--сносит); }
-  .сносит-лист { font-size: 11px; color: var(--сносит); margin-top: 4px; }
+  /* progress */
+  #progress-wrap { margin-top:8px; }
+  .progress-bar { height:12px; background:rgba(0,0,0,.15); border:1px solid var(--border); border-radius:999px; overflow:hidden; margin:10px 0; }
+  :root[data-theme="light"] .progress-bar { background:#edf4fd; }
+  .progress-bar > div { height:100%; width:0%; background:linear-gradient(90deg, var(--bar-a), var(--bar-b)); transition:width .3s; box-shadow:0 0 14px rgba(255,126,219,.35); }
+  :root[data-theme="light"] .progress-bar > div { box-shadow:none; }
+  .progress-bar.indeterminate > div { width:35%; animation:indet 1.2s infinite linear; }
+  @keyframes indet { 0%{transform:translateX(-120%);} 100%{transform:translateX(320%);} }
+  .phase-list { margin:8px 0 0; padding:0; list-style:none; max-height:180px; overflow:auto; }
+  .phase-list li { padding:6px 0; font-size:12px; color:var(--muted); border-bottom:1px dashed var(--border); }
+  .phase-list li.running { color:var(--accent2); }
+  .phase-list li.done { color:var(--ok); }
+  .phase-list li.error { color:var(--bad); }
+  .phase-list li.skipped { color:var(--muted); opacity:.7; }
+  .muted-note { color:var(--muted); font-size:12px; line-height:1.45; }
+  .history-table { width:100%; border-collapse:collapse; font-size:12px; margin-top:8px; }
+  .history-table th,.history-table td { padding:7px 8px; border-bottom:1px solid var(--border); text-align:left; vertical-align:top; }
+  .history-table th { color:var(--muted); font-weight:600; }
 
-  button {
-    padding: 7px 14px; background: var(--акцент); color: #0d1117;
-    border: none; border-radius: 6px; font: inherit; font-weight: 600;
-    cursor: pointer; white-space: nowrap;
+  /* form */
+  label { display:block; margin:10px 0 6px; color:var(--muted); font-size:13px; }
+  input[type="text"], input[type="password"], select {
+    width:100%; padding:10px 12px; border-radius:10px; border:1px solid var(--border); background:var(--input-bg); color:var(--text); outline:none;
   }
-  button:disabled { background: var(--рамка); color: var(--тусклый); cursor: not-allowed; }
-  button.остан { background: var(--плохо); color: #fff; }
-
-  #журнал {
-    background: #0d0f13; border: 1px solid var(--рамка); border-radius: 8px;
-    padding: 12px; height: 460px; overflow-y: auto;
-    font: 12px/1.45 "Cascadia Mono", Consolas, monospace;
-    white-space: pre-wrap; word-break: break-word;
+  input[type="text"]:focus, input[type="password"]:focus, select:focus { border-color:var(--accent2); box-shadow:0 0 0 3px rgba(54,249,246,.08); }
+  .grid2 { display:grid; grid-template-columns:1fr 1fr; gap:10px; }
+  .btn-row { display:flex; gap:8px; flex-wrap:wrap; align-items:center; margin-top:10px; }
+  button, .btn {
+    padding:9px 14px; border-radius:10px; border:1px solid var(--border); background:var(--panel2); color:var(--text); cursor:pointer; font-weight:600;
   }
-  #журнал:empty::before { content: "Журнала пока нет. Выберите операцию слева."; color: var(--тусклый); }
-  #статус { margin: 10px 0 0; font-size: 13px; min-height: 20px; }
-  .верх { display: flex; justify-content: space-between; align-items: baseline; margin-bottom: 8px; }
-  .верх h2 { font-size: 14px; margin: 0; font-weight: 600; }
-  a.назад { color: var(--акцент); text-decoration: none; font-size: 13px; }
+  button:hover { border-color:var(--accent2); }
+  button.primary { background:linear-gradient(135deg, var(--accent), var(--accent2)); color:#1a1026; border:0; }
+  :root[data-theme="light"] button.primary { color:white; }
+  .hint { color:var(--muted); font-size:12px; margin-top:8px; line-height:1.45; }
 
-#dbstats { display:grid; grid-template-columns:repeat(auto-fit,minmax(160px,1fr)); gap:10px; margin:10px 0 14px; }
-.dbcard { background:var(--панель); border:1px solid var(--рамка); border-radius:10px; padding:10px 12px; }
-.dbcard .k { font-size:11px; color:var(--тускло); text-transform:uppercase; letter-spacing:.05em; }
-.dbcard .v { font-size:22px; font-weight:700; margin-top:4px; }
-.fullness { display:inline-block; padding:4px 10px; border-radius:999px; font-size:12px; font-weight:700; }
-.fullness.ready { background:#173b2a; color:#7ee2a8; border:1px solid #2d6a4f; }
-.fullness.partial { background:#3a2f12; color:#ffd166; border:1px solid #7a5a12; }
-.fullness.empty { background:#2a1a1a; color:#ffb4a2; border:1px solid #7a3a2a; }
-.fullness.broken { background:#3a1212; color:#ff8a8a; border:1px solid #7a2a2a; }
-#progress-wrap { margin:10px 0; background:var(--панель); border:1px solid var(--рамка); border-radius:10px; padding:12px; }
-.progress-bar { height:12px; background:#0d1520; border:1px solid var(--рамка); border-radius:999px; overflow:hidden; margin:8px 0; }
-.progress-bar > div { height:100%; width:0%; background:linear-gradient(90deg,#2d6a4f,#4ea8de); transition:width .3s; }
-.progress-bar.indeterminate > div { width:35%; animation:indet 1.2s infinite linear; }
-@keyframes indet { 0%{transform:translateX(-120%);} 100%{transform:translateX(320%);} }
-.phase-list { margin:8px 0 0; padding:0; list-style:none; }
-.phase-list li { padding:4px 0; font-size:12px; color:var(--тускло); border-bottom:1px dashed #1e2a3a; }
-.phase-list li.running { color:#9ad1ff; }
-.phase-list li.done { color:#7ee2a8; }
-.phase-list li.error { color:#ff8a8a; }
-.phase-list li.skipped { color:#777; }
-.history-table { width:100%; border-collapse:collapse; font-size:12px; }
-.history-table th,.history-table td { padding:6px 8px; border-bottom:1px solid var(--рамка); text-align:left; vertical-align:top; }
-.history-table th { color:var(--тускло); font-weight:600; }
-.muted-note { color:var(--тускло); font-size:12px; margin:6px 0; }
-details.how { margin-top:12px; background:var(--панель); border:1px solid var(--рамка); border-radius:10px; padding:10px 12px; }
-details.how summary { cursor:pointer; color:var(--ссылка); font-weight:600; }
-details.how .body { margin-top:8px; color:var(--тускло); font-size:12px; line-height:1.5; }
-.btn-row { display:flex; gap:8px; flex-wrap:wrap; align-items:center; margin:8px 0; }
+  /* ops list */
+  #карточки { display:flex; flex-direction:column; gap:10px; }
+  .оп { border:1px solid var(--border); background:var(--panel2); border-radius:12px; padding:12px; }
+  .оп .верх { display:flex; justify-content:space-between; gap:10px; align-items:flex-start; }
+  .оп .имя { font-weight:700; font-size:15px; }
+  .оп .опис { color:var(--muted); font-size:12px; margin-top:5px; line-height:1.45; }
+  .оп .мета { display:flex; gap:8px; flex-wrap:wrap; margin-top:8px; }
+  .тег { font-size:11px; padding:3px 8px; border-radius:999px; border:1px solid var(--border); color:var(--muted); }
+  .тег.опасно { color:var(--warn); }
+  .тег.очень { color:var(--bad); }
 
+  /* log */
+  #журнал { background:#120d1a; color:#d7d0e3; border:1px solid var(--border); border-radius:12px; padding:12px; min-height:320px; max-height:520px; overflow:auto; white-space:pre-wrap; font-family: Consolas, ui-monospace, monospace; font-size:12px; line-height:1.5; }
+  :root[data-theme="light"] #журнал { background:#f6faff; color:#2b3f59; }
+  #журнал:empty::before { content: "Журнал пуст. Выберите операцию слева."; color: var(--muted); }
+
+  details.how { margin-top:12px; background:var(--panel2); border:1px solid var(--border); border-radius:10px; padding:10px 12px; }
+  details.how summary { cursor:pointer; color:var(--accent2); font-weight:600; }
+  details.how .body { margin-top:8px; color:var(--muted); font-size:12px; line-height:1.5; }
+
+  .error { color: var(--bad); font-size: 13px; margin-top: 8px; min-height: 1.2em; }
+  .okmsg { color: var(--ok); font-size: 13px; margin-top: 8px; min-height: 1.2em; }
+
+  /* modal (dump mode) */
+  .модалка-обёртка { position:fixed; inset:0; background:rgba(10,8,16,.55); display:none; align-items:center; justify-content:center; padding:20px; z-index:50; }
+  .модалка-обёртка.показана { display:flex; }
+  .модалка { max-width:760px; width:100%; background:var(--panel); border:1px solid var(--border); border-radius:16px; padding:18px; box-shadow:var(--shadow); }
+  .модалка h3 { margin:0 0 10px; }
+  .модалка p, .модалка li { color:var(--muted); line-height:1.5; font-size:14px; }
+  .метка-ряд { display:flex; gap:8px; align-items:center; }
+  .кнопка-вопрос { width:28px; height:28px; padding:0; border-radius:999px; font-weight:700; }
+  .подсказка-режима { color:var(--muted); font-size:12px; margin-top:6px; line-height:1.45; min-height:1.2em; }
+
+  @media (max-width: 1200px) {
+    .row1 { grid-template-columns: 1fr; }
+    .row2 { grid-template-columns: repeat(2, minmax(0,1fr)); }
+    .row3 { grid-template-columns: 1fr; }
+  }
+  @media (max-width: 700px) {
+    .row2 { grid-template-columns: 1fr; }
+    #dbstats { grid-template-columns: repeat(2, minmax(0,1fr)); }
+    .grid2 { grid-template-columns: 1fr; }
+    .topbar { flex-direction:column; }
+  }
 </style>
 </head>
 <body>
-
-<div style="display:flex;gap:12px;align-items:center;flex-wrap:wrap;margin-bottom:4px">
-  <h1 style="margin:0">Операции над базой</h1>
-  <a class="кнопка" href="/" style="text-decoration:none;display:inline-block">← К графу</a>
-</div>
-<p class="подсказка">
-  Те же операции, что и в командной строке, с тем же результатом и тем же кодом
-  возврата. Опасность подписана у каждой: <b>сносит</b> — данные придётся грузить
-  заново. Одновременно идёт одна операция: две пересборки снесли бы друг другу
-  таблицы.
-</p>
-
-<div class="состояние" id="состояние">
-  <div class="карточка"><div class="название">Сервер панели</div><div class="значение" id="стСервер"><span class="бейдж muted">проверка…</span></div><div class="мелко" id="стСерверМелко"></div></div>
-  <div class="карточка"><div class="название">База SurrealDB</div><div class="значение" id="стБаза"><span class="бейдж muted">проверка…</span></div><div class="мелко" id="стБазаМелко"></div></div>
-  <div class="карточка"><div class="название">Схема</div><div class="значение" id="стСхема"><span class="бейдж muted">проверка…</span></div><div class="мелко" id="стСхемаМелко"></div></div>
-  <div class="карточка"><div class="название">Текущая операция</div><div class="значение" id="стОперация"><span class="бейдж muted">нет</span></div><div class="мелко" id="стОперацияМелко"></div></div>
-</div>
-
-<div class="строка">
-  <div class="колонка">
-
-    <label for="выгрузка">Каталог XML-выгрузки конфигурации</label>
-    <input type="text" id="выгрузка" placeholder="C:\...\Конфигурации\1С_Конфигурация_..." spellcheck="false">
-
-    <label for="платформа">Каталог платформы с .hbk</label>
-    <input type="text" id="платформа" placeholder="C:\Program Files (x86)\1cv8\8.3.27.2130\bin" spellcheck="false">
-
-    <label style="margin-top:-6px">
-      <input type="checkbox" id="обе"> взять и файлы <code>_root</code> — корпус вдвое больше
-    </label>
-    <label style="margin-top:2px">
-      <input type="checkbox" id="сила"> пересобирать принудительно, даже если база цела
-    </label>
-
-    <div id="список"></div>
-  </div>
-
-  <div class="колонка">
-    <div class="верх">
-      <h2>Состояние базы / графа</h2>
+<div class="page">
+  <div class="topbar">
+    <div class="title">
+      <h1>Graph1c / Операции</h1>
+      <p>Панель управления графом 1С: состояние базы, оценка выгрузки, прогресс операций, настройки и журнал. Данные подгружаются автоматически.</p>
     </div>
-    <div class="btn-row"><button type="button" id="кнопкаСтатистикаБД">Обновить статистику</button><span id="dbstats-status" class="muted-note"></span></div>
-    <div id="dbstats-fullness" style="margin:8px 0"></div>
-    <div id="dbstats"></div>
-    <div id="dbstats-kinds" class="muted-note"></div>
-  </div>
-
-  <div class="блок" style="margin-top:14px">
-    <div class="шапка"><h2>Оценка выгрузки (до запуска)</h2><div class="btn-row"><button type="button" id="кнопкаОценитьВыгрузку">Оценить выгрузку</button><span id="dumpstats-status" class="muted-note"></span></div></div>
-    <div id="dumpstats" class="muted-note">Нажмите «Оценить выгрузку», чтобы посчитать объём XML/BSL до построения графа.</div>
-  </div>
-
-  <div class="блок" style="margin-top:14px">
-    <div class="шапка"><h2>Прогресс текущей операции</h2><span id="progress-status" class="muted-note"></span></div>
-    <div id="progress-wrap">
-      <div id="progress-title" class="muted-note">Нет активной операции.</div>
-      <div class="progress-bar" id="progress-bar"><div id="progress-bar-fill"></div></div>
-      <div id="progress-meta" class="muted-note"></div>
-      <div id="progress-counters" class="muted-note"></div>
-      <ul id="progress-phases" class="phase-list"></ul>
-    </div>
-  </div>
-
-  <div class="блок" style="margin-top:14px">
-    <div class="шапка"><h2>История прогонов</h2><div class="btn-row"><button type="button" id="кнопкаИстория">Обновить историю</button></div></div>
-    <div id="ops-history" class="muted-note">История пока пустая.</div>
-  </div>
-
-  <details class="how">
-    <summary>Как это работает</summary>
-    <div class="body">
-      <p><b>1. Выгрузка 1С (sync-from-1c).</b> Runner запускает <code>1cv8.exe DESIGNER /DumpConfigToFiles</code>. Режим <b>Только изменения</b> использует <code>-update -force</code> (1С выгружает только изменённые объекты), режим <b>Полная выгрузка</b> выгружает всё. Процент выгрузки 1С недоступен — показывается индикатор выполнения и таймер.</p>
-      <p><b>2. Чтение выгрузки.</b> Graph1c читает XML/BSL из каталога выгрузки.</p>
-      <p><b>3. Разбор модулей.</b> Для модулей считается SHA-256 хеш текста. В режиме <code>update</code> обновляются только новые/изменённые модули; удалённые удаляются из графа.</p>
-      <p><b>4. Объекты и связи.</b> Загружаются объекты метаданных, ссылки типов, составы, члены.</p>
-      <p><b>5. Вызовы и граф.</b> Строятся вызовы/рёбра/счётчики.</p>
-      <p><b>update</b> — инкрементально (быстрее). <b>rebuild</b> — полная пересборка (надёжнее, но дольше).</p>
-    </div>
-  </details>
-
-  <div class="блок" style="margin-top:14px">
-    <div class="шапка">
-      <h2 id="имя-журнала">Журнал</h2>
-      <a class="назад" href="/">к графу</a>
-    </div>
-    <div id="журнал"></div>
-    <p id="статус"></p>
-
-    <div class="панель" style="margin-top:14px">
-      <h2>Обновить из 1С (сервер)</h2>
-      <div style="display:grid;grid-template-columns:1fr 1fr;gap:8px">
-        <div><label for="c1_server">Сервер 1С</label><input type="text" id="c1_server" placeholder="srv01" spellcheck="false"></div>
-        <div><label for="c1_ref">База 1С</label><input type="text" id="c1_ref" placeholder="MyBase" spellcheck="false"></div>
-        <div><label for="c1_user">Пользователь</label><input type="text" id="c1_user" placeholder="Admin" spellcheck="false"></div>
-        <div><label for="c1_password">Пароль (не сохраняется)</label><input type="password" id="c1_password" placeholder="пароль" spellcheck="false"></div>
+    <div class="topbar-actions">
+      <div class="theme-switch" aria-label="Переключатель темы">
+        <button type="button" id="theme-light">Светлая</button>
+        <button type="button" id="theme-dark" class="active">Тёмная</button>
       </div>
-      <label for="c1_v8path">Путь к 1cv8.exe / bin (опционально)</label>
-      <input type="text" id="c1_v8path" placeholder="C:\Program Files\1cv8\...\bin\1cv8.exe" spellcheck="false">
-      <label for="c1_dumpdir">Каталог выгрузки XML</label>
-      <input type="text" id="c1_dumpdir" placeholder="data/dump/MyBase" spellcheck="false">
-      <div style="display:grid;grid-template-columns:1fr 1fr;gap:8px">
-                <div>
-          <div class="метка-с-вопросом">
-            <label for="c1_dumpmode">Режим выгрузки</label>
-            <button type="button" class="кнопка-вопрос" id="кнопкаРежимВыгрузки" title="Что означают режимы выгрузки" aria-label="Пояснение режимов выгрузки">?</button>
+      <a class="link-btn" href="/">К карте</a>
+    </div>
+  </div>
+
+  <!-- Row 1: main bento metrics -->
+  <div class="bento row1">
+    <section class="card">
+      <div class="card-head">
+        <h2>Состояние базы / графа</h2>
+        <div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap">
+          <span id="dbstats-status" class="muted-note"></span>
+          <button type="button" id="кнопкаСтатистикаБД" class="btn" style="padding:6px 10px;font-size:12px">Обновить</button>
+        </div>
+      </div>
+      <div id="dbstats-fullness" style="margin-bottom:8px"></div>
+      <div id="dbstats"></div>
+      <div id="dbstats-kinds" class="muted-note" style="margin-top:10px"></div>
+    </section>
+
+    <section class="card">
+      <div class="card-head">
+        <h2>Оценка выгрузки (до запуска)</h2>
+        <div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap">
+          <span id="dumpstats-status" class="muted-note"></span>
+          <button type="button" id="кнопкаОценитьВыгрузку" class="btn" style="padding:6px 10px;font-size:12px">Оценить</button>
+        </div>
+      </div>
+      <div id="dumpstats" class="muted-note">Загружаю оценку выгрузки...</div>
+    </section>
+
+    <section class="card">
+      <div class="card-head">
+        <h2>Прогресс текущей операции</h2>
+        <span id="progress-status" class="muted-note"></span>
+      </div>
+      <div id="progress-wrap">
+        <div id="progress-title" class="muted-note">Нет активной операции.</div>
+        <div class="progress-bar" id="progress-bar"><div id="progress-bar-fill"></div></div>
+        <div id="progress-meta" class="muted-note"></div>
+        <div id="progress-counters" class="muted-note"></div>
+        <ul id="progress-phases" class="phase-list"></ul>
+      </div>
+    </section>
+  </div>
+
+  <!-- Row 2: status cards -->
+  <div class="bento row2">
+    <section class="card">
+      <div class="muted">Сервер панели</div>
+      <div class="big" id="стСервер"><span class="status-pill warn">проверка...</span></div>
+      <div class="muted" id="стСерверМелко" style="margin-top:8px"></div>
+    </section>
+    <section class="card">
+      <div class="muted">База SurrealDB</div>
+      <div class="big" id="стБаза"><span class="status-pill warn">проверка...</span></div>
+      <div class="muted" id="стБазаМелко" style="margin-top:8px"></div>
+    </section>
+    <section class="card">
+      <div class="muted">Схема</div>
+      <div class="big" id="стСхема"><span class="status-pill warn">проверка...</span></div>
+      <div class="muted" id="стСхемаМелко" style="margin-top:8px"></div>
+    </section>
+    <section class="card">
+      <div class="muted">Текущая операция</div>
+      <div class="big" id="стОперация"><span class="status-pill">нет</span></div>
+      <div class="muted" id="стОперацияМелко" style="margin-top:8px"></div>
+    </section>
+  </div>
+
+  <!-- Row 3: actions + settings/log -->
+  <div class="bento row3">
+    <section class="card">
+      <div class="card-head">
+        <h2>Действия</h2>
+        <span class="muted-note">Запуск операций графа</span>
+      </div>
+      <div id="список"></div>
+      <div id="статус" class="muted-note" style="margin-top:10px"></div>
+    </section>
+
+    <section class="card">
+      <div class="card-head">
+        <h2>Настройки и журнал</h2>
+        <span class="muted-note">Подключение/пути</span>
+      </div>
+
+      <label for="выгрузка">Каталог XML-выгрузки конфигурации</label>
+      <input type="text" id="выгрузка" placeholder="C:\...\Конфигурация\1С_Конфигурация_..." spellcheck="false">
+
+      <label for="платформа">Каталог платформы / .hbk</label>
+      <input type="text" id="платформа" placeholder="C:\Program Files (x86)\1cv8\8.3.27.2130\bin" spellcheck="false">
+
+      <div class="grid2" style="margin-top:10px">
+        <label style="margin:0"><input type="checkbox" id="обе"> Также искать в папке <code>_root</code></label>
+        <label style="margin:0"><input type="checkbox" id="сила"> Пересобирать даже если база цела</label>
+      </div>
+
+      <div class="btn-row">
+        <button type="button" id="сохранить" class="primary">Сохранить настройки</button>
+      </div>
+      <div id="статусНастроек" class="okmsg"></div>
+
+      <details class="how" open>
+        <summary>Выгрузка из 1С (sync-from-1c)</summary>
+        <div class="body">
+          <div class="grid2">
+            <div><label for="c1_server">Сервер 1С</label><input type="text" id="c1_server" placeholder="srv01" spellcheck="false"></div>
+            <div><label for="c1_ref">База 1С</label><input type="text" id="c1_ref" placeholder="MyBase" spellcheck="false"></div>
+            <div><label for="c1_user">Пользователь</label><input type="text" id="c1_user" placeholder="Admin" spellcheck="false"></div>
+            <div><label for="c1_password">Пароль (не сохраняется)</label><input type="password" id="c1_password" placeholder="Пароль" spellcheck="false"></div>
           </div>
-          <select id="c1_dumpmode">
-            <option value="Changes">Changes (быстрее)</option>
-            <option value="Full">Full (полная)</option>
-          </select>
+          <label for="c1_v8path">Путь к 1cv8.exe / bin (опционально)</label>
+          <input type="text" id="c1_v8path" placeholder="C:\Program Files\1cv8\...\bin\1cv8.exe" spellcheck="false">
+          <label for="c1_dumpdir">Каталог выгрузки XML</label>
+          <input type="text" id="c1_dumpdir" placeholder="data/dump/MyBase" spellcheck="false">
+          <div class="grid2">
+            <div>
+              <div class="метка-ряд">
+                <label for="c1_dumpmode" style="margin:10px 0 6px">Режим выгрузки</label>
+                <button type="button" class="кнопка-вопрос" id="кнопкаРежимВыгрузки" title="Что означает режим выгрузки" aria-label="Пояснение режима выгрузки">?</button>
+              </div>
+              <select id="c1_dumpmode">
+                <option value="incremental">Только изменения (-update -force)</option>
+                <option value="full">Полная выгрузка</option>
+              </select>
+              <div class="подсказка-режима" id="подсказкаРежимаВыгрузки"></div>
+            </div>
+            <div>
+              <label for="c1_updatemode">После выгрузки</label>
+              <select id="c1_updatemode">
+                <option value="update">update (обновить граф)</option>
+                <option value="rebuild">rebuild (пересобрать полностью)</option>
+              </select>
+            </div>
+          </div>
+          <div class="hint">Пароль используется только для этого запуска и не сохраняется в settings.json. При ошибке 1cv8 (в т.ч. база/конфигуратор занята) причина показывается в журнале.</div>
+          <div class="btn-row">
+            <button type="button" id="кнопка1С">Выгрузить из 1С и обновить граф</button>
+          </div>
         </div>
-        <div>
-          <label for="c1_updatemode">После выгрузки</label>
-          <select id="c1_updatemode">
-            <option value="update">update (обычно)</option>
-            <option value="rebuild">rebuild (полный)</option>
-          </select>
-        </div>
+      </details>
+
+      <div class="card-head" style="margin-top:14px">
+        <h2 id="имя-журнала">Журнал</h2>
+        <span class="muted-note">последняя операция</span>
       </div>
-      <p class="заметка" style="margin:8px 0 10px">Пароль используется только для этого запуска и не сохраняется в settings.json. При ошибке 1cv8 (в т.ч. база/конфигуратор заняты) причина будет показана в журнале.</p>
-      <button id="кнопка1С" onclick="запуститьСинхронизацию1С()">Выгрузить и обновить граф</button>
-    </div>
+      <div id="журнал"></div>
+
+      <details class="how">
+        <summary style="display:flex;justify-content:space-between;align-items:center;gap:8px"><span>История прогонов</span><button type="button" id="кнопкаИстория" class="btn" style="padding:4px 10px;font-size:12px">Обновить</button></summary>
+        <div class="body">
+          <div id="ops-history" class="muted-note">История пока пустая.</div>
+        </div>
+      </details>
+    </section>
   </div>
 </div>
 
-<div class="модалка-фон" id="модалкаРежимВыгрузки" role="dialog" aria-modal="true" aria-labelledby="заголовокМодалкиРежима">
-  <div class="модалка">
-    <h3 id="заголовокМодалкиРежима">Режимы выгрузки конфигурации</h3>
-    <ul>
-      <li><b>Changes (быстрее)</b> — инкрементальная выгрузка. В 1cv8 добавляются флаги <code>-update -force</code> для <code>DumpConfigToFiles</code>: платформа выгружает только изменения относительно уже существующей XML-выгрузки в каталоге. Быстрее, но корректно работает, когда в каталоге есть предыдущая выгрузка той же конфигурации.</li>
-      <li><b>Full (полная)</b> — полная выгрузка. Флаги <code>-update</code>/<code>-force</code> не добавляются: конфигурация выгружается целиком заново. Дольше, но даёт полный свежий слепок. Подходит для первой выгрузки, после проблем с неполной/старой выгрузкой или когда нужно гарантированно переснять всё.</li>
-    </ul>
-    <p class="мутно">После успешной выгрузки Graph1c запускает выбранное действие: <code>update</code> (обычное обновление графа) или <code>rebuild</code> (полный пересчёт).</p>
-    <div class="действия"><button type="button" id="закрытьМодалкуРежима">Понятно</button></div>
+<!-- Модалка пояснения режима выгрузки -->
+<div class="модалка-обёртка" id="модалкаРежимВыгрузки" aria-hidden="true">
+  <div class="модалка" role="dialog" aria-modal="true" aria-labelledby="заголовокМодалкиРежима">
+    <div class="card-head">
+      <h3 id="заголовокМодалкиРежима">Режим выгрузки 1С</h3>
+      <button type="button" id="закрытьМодалкуРежима">Закрыть</button>
+    </div>
+    <p><b>Только изменения (-update -force)</b> — инкрементальная выгрузка: 1С выгружает только изменённые объекты по сравнению с предыдущей выгрузкой в этот же каталог. Быстрее, подходит для обычной работы.</p>
+    <p><b>Полная выгрузка</b> — выгружает конфигурацию полностью. Медленнее, но полезна при первом запуске, после проблем с выгрузкой или когда нужно гарантированно получить полный снимок.</p>
+    <p><b>Важно:</b> это режим выгрузки <i>1С в XML</i>. Отдельный выбор «После выгрузки» определяет, как Graph1c обновит граф: <code>update</code> (инкрементально по хешам модулей) или <code>rebuild</code> (полная пересборка графа).</p>
   </div>
+</div>
+
+<script>
+(function() {
+  const root = document.documentElement;
+  const light = document.getElementById('theme-light');
+  const dark = document.getElementById('theme-dark');
+  function applyTheme(t) {
+    root.setAttribute('data-theme', t);
+    light.classList.toggle('active', t === 'light');
+    dark.classList.toggle('active', t === 'dark');
+    try { localStorage.setItem('graph1c.ops.theme', t); } catch(e) {}
+  }
+  light.addEventListener('click', () => applyTheme('light'));
+  dark.addEventListener('click', () => applyTheme('dark'));
+  try {
+    const saved = localStorage.getItem('graph1c.ops.theme');
+    if (saved === 'light' || saved === 'dark') applyTheme(saved);
+  } catch(e) {}
+})();
+</script>
+
+  <div id="кнопкаОценитьВыгрузку"></div>
+  <div id="кнопкаСтатистикаБД"></div>
+  <div id="список"></div>
 </div>
 
 <script>
@@ -743,5 +849,33 @@ document.getElementById('кнопкаОценитьВыгрузку')?.addEventL
 document.getElementById('кнопкаИстория')?.addEventListener('click', загрузитьИсторию);
 
 </script>
+
+<script>
+(function(){
+  // Автозагрузка оценки выгрузки после загрузки страницы (контракт: без ручного нажатия).
+  function запуститьАвтоОценку() {
+    try {
+      const cfg = (document.getElementById('выгрузка')?.value || document.getElementById('c1_dumpdir')?.value || '').trim();
+      if (cfg && typeof оценитьВыгрузку === 'function') оценитьВыгрузку();
+    } catch(e) { /* не мешаем основной панели */ }
+  }
+  // Настройки подгружаются асинхронно, поэтому несколько попыток.
+  setTimeout(запуститьАвтоОценку, 700);
+  setTimeout(запуститьАвтоОценку, 2000);
+  setTimeout(запуститьАвтоОценку, 4500);
+
+  // Автозагрузка данных ряда 1/истории при открытии панели (без нажатий).
+  setTimeout(() => { try { if (typeof загрузитьСтатистикуБД === 'function') загрузитьСтатистикуБД(); } catch(e) {} }, 100);
+  setTimeout(() => { try { if (typeof загрузитьИсторию === 'function') загрузитьИсторию(); } catch(e) {} }, 150);
+  setTimeout(() => { try { if (typeof обновитьСписок === 'function') обновитьСписок(); } catch(e) {} }, 50);
+  // Повторная оценка при смене пути выгрузки.
+  ['выгрузка','c1_dumpdir'].forEach(id => {
+    const el = document.getElementById(id);
+    if (!el) return;
+    el.addEventListener('change', запуститьАвтоОценку);
+  });
+})();
+</script>
+
 </body>
 </html>
