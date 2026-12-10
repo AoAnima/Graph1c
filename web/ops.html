@@ -282,6 +282,23 @@
       <label for="платформа">Каталог платформы / .hbk</label>
       <input type="text" id="платформа" placeholder="C:\Program Files (x86)\1cv8\8.3.27.2130\bin" spellcheck="false">
 
+      <label for="источникГлавы8">Источник главы 8 (файл/папка/zip, .html/.md/.txt)</label>
+      <input type="text" id="источникГлавы8" placeholder="C:\...\Глава 8.htm или папка/архив" spellcheck="false">
+      <div class="grid2" style="margin-top:8px">
+        <div>
+          <label for="файлГлавы8">Выбрать файл</label>
+          <input type="file" id="файлГлавы8" accept=".html,.htm,.md,.markdown,.txt,.zip">
+        </div>
+        <div>
+          <label for="папкаГлавы8">Выбрать папку</label>
+          <input type="file" id="папкаГлавы8" webkitdirectory directory multiple>
+        </div>
+      </div>
+      <div class="btn-row">
+        <button type="button" id="загрузитьГлаву8">Загрузить и обработать</button>
+      </div>
+      <div id="статусГлавы8" class="muted-note"></div>
+
       <div class="grid2" style="margin-top:10px">
         <label style="margin:0"><input type="checkbox" id="обе"> Также искать в папке <code>_root</code></label>
         <label style="margin:0"><input type="checkbox" id="сила"> Пересобирать даже если база цела</label>
@@ -873,6 +890,48 @@ document.getElementById('кнопкаИстория')?.addEventListener('click',
   setTimeout(() => { try { if (typeof загрузитьИсторию === 'function') загрузитьИсторию(); } catch(e) {} }, 150);
   setTimeout(() => { try { if (typeof обновитьСписок === 'function') обновитьСписок(); } catch(e) {} }, 50);
   // Повторная оценка при смене пути выгрузки.
+
+async function загрузитьИсточникГлавы8() {
+  const статус = document.getElementById("статусГлавы8");
+  const кнопка = document.getElementById("загрузитьГлаву8");
+  const путь = document.getElementById("источникГлавы8").value.trim();
+  const файл = document.getElementById("файлГлавы8").files;
+  const папка = document.getElementById("папкаГлавы8").files;
+  const форма = new FormData();
+  if (путь) форма.append("path", путь);
+  const выбранные = (папка && папка.length > 0) ? папка : файл;
+  if (выбранные && выбранные.length > 0) {
+    for (const f of выбранные) {
+      форма.append("files", f, f.webkitRelativePath || f.name);
+    }
+  }
+  if (!путь && (!выбранные || выбранные.length === 0)) {
+    статус.textContent = "Укажите путь или выберите файл/папку.";
+    статус.className = "errmsg";
+    return;
+  }
+  кнопка.disabled = true;
+  статус.className = "muted-note";
+  статус.textContent = "Загрузка и обработка источника...";
+  try {
+    const ответ = await fetch("/api/guide-source/import", { method: "POST", body: форма });
+    const данные = await ответ.json();
+    if (!ответ.ok || !данные.ok) {
+      throw new Error(данные.error || ("HTTP " + ответ.status));
+    }
+    if (данные.source) document.getElementById("источникГлавы8").value = данные.source;
+    статус.className = "okmsg";
+    статус.textContent = данные.message || ("Готово. Разделов: " + (данные.sections || 0) + ", связей: " + (данные.linksBuilt || 0));
+    await обновитьСписок();
+  } catch (ошибка) {
+    статус.className = "errmsg";
+    статус.textContent = "Ошибка: " + (ошибка.message || ошибка);
+  } finally {
+    кнопка.disabled = false;
+  }
+}
+document.getElementById("загрузитьГлаву8").addEventListener("click", загрузитьИсточникГлавы8);
+
   ['выгрузка','c1_dumpdir'].forEach(id => {
     const el = document.getElementById(id);
     if (!el) return;
