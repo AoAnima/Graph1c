@@ -628,7 +628,7 @@ func запуститьServe(args []string) {
 	defer стоп()
 	панель.УстановитьMCP(серверMCP.ОбработатьHTTP(контекст))
 
-	сервер := &http.Server{Addr: *listen, Handler: панель.Обработчик()}
+	сервер := новыйСервер(*listen, панель.Обработчик())
 
 	go func() {
 		fmt.Fprintf(os.Stderr, "веб-панель: http://%s\n", *listen)
@@ -647,6 +647,20 @@ func запуститьServe(args []string) {
 	_ = сервер.Shutdown(контекстОстановки)
 	if управляемая != nil {
 		_ = управляемая.Остановить()
+	}
+}
+
+// новыйСервер собирает HTTP-сервер панели. Таймауты чтения не дают медленному
+// или зависшему клиенту держать соединение и горутину бесконечно. WriteTimeout
+// намеренно не задан: MCP-вызовы могут законно идти десятки секунд, и таймаут
+// записи оборвал бы ответ на середине.
+func новыйСервер(адрес string, обработчик http.Handler) *http.Server {
+	return &http.Server{
+		Addr:              адрес,
+		Handler:           обработчик,
+		ReadHeaderTimeout: 10 * time.Second,
+		ReadTimeout:       60 * time.Second,
+		IdleTimeout:       120 * time.Second,
 	}
 }
 
