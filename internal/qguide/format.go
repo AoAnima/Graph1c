@@ -11,66 +11,46 @@ import (
 // РазобратьФайл читает источник справочника и возвращает разделы.
 // Поддерживаются HTML/HTM (глава 8), Markdown и текстовые файлы.
 func РазобратьФайл(путь string) ([]*Раздел, error) {
-	расширение := strings.ToLower(filepath.Ext(путь))
-	switch расширение {
-	case ".html", ".htm":
-		return ЗагрузитьHTML(путь)
-	case ".md", ".markdown":
-		return РазобратьMarkdownФайл(путь)
-	case ".txt", ".text", "":
-		return РазобратьТекстовыйФайл(путь)
-	default:
-		// Пробуем как текст: пользователь просил поддерживать текстовые форматы.
-		return РазобратьТекстовыйФайл(путь)
-	}
+	return Загрузить(путь)
 }
 
-// ЗагрузитьHTML разбирает HTML-файл главы 8 (существующий формат).
-func ЗагрузитьHTML(путь string) ([]*Раздел, error) {
-	сырые, err := os.ReadFile(путь)
-	if err != nil {
-		return nil, fmt.Errorf("чтение главы: %w", err)
-	}
-	текст := декодировать1251(сырые)
-	return разобратьHTMLТекст(текст)
-}
-
-// РазобратьMarkdownФайл читает markdown-файл и строит разделы справочного графа.
-func РазобратьMarkdownФайл(путь string) ([]*Раздел, error) {
+func разобратьMarkdownФайл(путь string) ([]*Раздел, error) {
 	данные, err := os.ReadFile(путь)
 	if err != nil {
 		return nil, fmt.Errorf("чтение markdown: %w", err)
 	}
-	return РазобратьMarkdownТекст(string(данные), filepath.Base(путь)), nil
+	разделы := РазобратьMarkdownТекст(string(данные), filepath.Base(путь))
+	if len(разделы) == 0 {
+		return nil, fmt.Errorf("markdown не содержит разделов: %s", путь)
+	}
+	return разделы, nil
 }
 
-// РазобратьТекстовыйФайл читает текстовый файл и строит разделы справочного графа.
-func РазобратьТекстовыйФайл(путь string) ([]*Раздел, error) {
+func разобратьТекстовыйФайл(путь string) ([]*Раздел, error) {
 	данные, err := os.ReadFile(путь)
 	if err != nil {
 		return nil, fmt.Errorf("чтение текста: %w", err)
 	}
 	текст := string(данные)
-	// Если это похоже на HTML, используем HTML-парсер.
 	нижний := strings.ToLower(текст)
 	if strings.Contains(нижний, "<html") || strings.Contains(нижний, "<h1") || strings.Contains(нижний, "<body") {
 		return разобратьHTMLТекст(декодировать1251(данные))
 	}
-	return РазобратьПростойТекст(текст, filepath.Base(путь)), nil
+	разделы := РазобратьПростойТекст(текст, filepath.Base(путь))
+	if len(разделы) == 0 {
+		return nil, fmt.Errorf("текстовый файл не содержит разделов: %s", путь)
+	}
+	return разделы, nil
 }
 
 // РазобратьMarkdownТекст строит разделы из markdown по заголовкам #..######.
 func РазобратьMarkdownТекст(текст string, имяФайла string) []*Раздел {
-	строки := strings.Split(strings.ReplaceAll(text, "\r\n", "\n"), "\n")
-	_ = строки
-	// нормализуем переносы
 	текст = strings.ReplaceAll(текст, "\r\n", "\n")
 	текст = strings.ReplaceAll(текст, "\r", "\n")
 	линии := strings.Split(текст, "\n")
 	разделы := make([]*Раздел, 0, 64)
 	стек := make([]*Раздел, 0, 6)
 	заголовокРе := regexp.MustCompile(`^(#{1,6})\s+(.*\S)\s*$`)
-	кодРеНачало := regexp.MustCompile("^```")
 	вКоде := false
 	текущийКод := make([]string, 0, 16)
 	текущийТекст := make([]string, 0, 32)
@@ -107,7 +87,6 @@ func РазобратьMarkdownТекст(текст string, имяФайла st
 		разделы = append(разделы, р)
 	}
 
-	// Если заголовков нет — будет один раздел.
 	естьЗаголовок := false
 	for _, линия := range линии {
 		if заголовокРе.MatchString(линия) {
@@ -122,9 +101,9 @@ func РазобратьMarkdownТекст(текст string, имяФайла st
 	создатьРаздел(1, strings.TrimSuffix(имяФайла, filepath.Ext(имяФайла)))
 
 	for _, линия := range линии {
-		if кодРеНачало.MatchString(strings.TrimSpace(линия)) {
+		обрезанная := strings.TrimSpace(линия)
+		if strings.HasPrefix(обрезанная, "```") {
 			if вКоде {
-				// закрытие блока
 				вКоде = false
 				if len(разделы) > 0 && len(текущийКод) > 0 {
 					разделы[len(разделы)-1].Код = append(разделы[len(разделы)-1].Код, strings.Join(текущийКод, "\n"))
@@ -141,16 +120,15 @@ func РазобратьMarkdownТекст(текст string, имяФайла st
 			continue
 		}
 		if m := заголовокРе.FindStringSubmatch(линия); m != nil {
-			глубина := len(m[1])
-			создатьРаздел(глубина, strings.TrimSpace(m[2]))
+			создатьРаздел(len(m[1]), strings.TrimSpace(m[2]))
 			continue
 		}
 		текущийТекст = append(текущийТекст, линия)
 	}
 	сброситьТекущий()
-	// убрать пустой корень если есть реальные разделы
-	if len(разделы) > 1 && strings.TrimSpace(разделы[0].Текст) == "" && len(разделы[0].Код) == 0 {
-		// оставляем как контейнер
+	// Пустой корневой контейнер оставляем только если он реально контейнер.
+	if len(разделы) > 1 && strings.TrimSpace(разделы[0].Текст) == "" && len(разделы[0].Код) == 0 && разделы[0].Заголовок == strings.TrimSuffix(имяФайла, filepath.Ext(имяФайла)) {
+		// ok
 	}
 	return разделы
 }
@@ -192,8 +170,8 @@ func РазобратьПростойТекст(текст string, имяФай�
 	}
 
 	база := strings.TrimSuffix(имяФайла, filepath.Ext(имяФайла))
-	еслиПусто := база
-	if strings.TrimSpace(еслиПусто) == "" {
+	еслиПусто := strings.TrimSpace(база)
+	if еслиПусто == "" {
 		еслиПусто = "Текстовый источник"
 	}
 	создать(1, еслиПусто)
@@ -203,7 +181,9 @@ func РазобратьПростойТекст(текст string, имяФай�
 		обрез := strings.TrimSpace(линия)
 		if m := нумерованный.FindStringSubmatch(обрез); m != nil && len(обрез) < 180 {
 			глубина := strings.Count(m[1], ".") + 2
-			if глубина > 6 { глубина = 6 }
+			if глубина > 6 {
+				глубина = 6
+			}
 			создать(глубина, обрез)
 			continue
 		}
