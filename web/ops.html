@@ -768,6 +768,22 @@ async function опросить() {
       if (свежие && свежие.runningTask) renderProgress(свежие.runningTask); else if (свежие && !свежие.running) renderProgress(null);
       нарисовать(свежие.ops, false);
       рисоватьСостояние(свежие);
+      // Итог импорта справочника — в его карточке: счётчики из progress.
+      if (данные.op === "guide-load") {
+        const статусГлавы = document.getElementById("статусГлавы8");
+        const кнопкаГлавы = document.getElementById("загрузитьГлаву8");
+        if (кнопкаГлавы) кнопкаГлавы.disabled = false;
+        if (статусГлавы) {
+          if (данные.code === 0) {
+            const счётчики = (данные.progress && данные.progress.counters) || {};
+            статусГлавы.className = "okmsg";
+            статусГлавы.textContent = "Импортировано разделов: " + (счётчики["разделы"] || 0) + ", связей: " + (счётчики["связи"] || 0);
+          } else {
+            статусГлавы.className = "errmsg";
+            статусГлавы.textContent = "Ошибка: " + (данные.error || ("код " + данные.code));
+          }
+        }
+      }
       return false;
     }
     сказать("идёт, начало " + (данные.started || ""), "обычно");
@@ -940,7 +956,8 @@ document.getElementById('кнопкаИстория')?.addEventListener('click',
 async function загрузитьИсточникГлавы8() {
   const статус = document.getElementById("статусГлавы8");
   const кнопка = document.getElementById("загрузитьГлаву8");
-  const путь = document.getElementById("источникГлавы8").value.trim();
+  const поле = document.getElementById("источникГлавы8");
+  const путь = поле ? поле.value.trim() : "";
   const файл = document.getElementById("файлГлавы8").files;
   const папка = document.getElementById("папкаГлавы8").files;
   const форма = new FormData();
@@ -958,22 +975,37 @@ async function загрузитьИсточникГлавы8() {
   }
   кнопка.disabled = true;
   статус.className = "muted-note";
-  статус.textContent = "Загрузка и обработка источника...";
+  // Пока идёт multipart-отправка, сервер ещё не знает об операции. Показываем
+  // локальный таймер, чтобы «Отправка...» не выглядела зависанием.
+  const начали = Date.now();
+  const показатьОтправку = () => {
+    const секунд = Math.round((Date.now() - начали) / 1000);
+    статус.textContent = "Отправка источника... прошло " + секунд + " с";
+  };
+  показатьОтправку();
+  const таймерОтправки = setInterval(показатьОтправку, 1000);
   try {
     const ответ = await fetch("/api/guide-source/import", { method: "POST", body: форма });
     const данные = await ответ.json();
     if (!ответ.ok || !данные.ok) {
       throw new Error(данные.error || ("HTTP " + ответ.status));
     }
-    if (данные.source) document.getElementById("источникГлавы8").value = данные.source;
-    статус.className = "okmsg";
-    статус.textContent = данные.message || ("Готово. Разделов: " + (данные.sections || 0) + ", связей: " + (данные.linksBuilt || 0));
-    await обновитьСписок();
+    if (данные.source) {
+      if (поле) поле.value = данные.source;
+      последнийИсточникГлавы8 = данные.source;
+    }
+    статус.className = "muted-note";
+    статус.textContent = "Операция запущена (id: " + данные.id + "), идёт импорт...";
+    текущая = данные.id;
+    имяЖурнала.textContent = "Журнал: guide-load";
+    // Дальше прогресс, фазы и журнал идут штатным путём /api/ops/log.
+    следить();
   } catch (ошибка) {
     статус.className = "errmsg";
     статус.textContent = "Ошибка: " + (ошибка.message || ошибка);
-  } finally {
     кнопка.disabled = false;
+  } finally {
+    clearInterval(таймерОтправки);
   }
 }
   ['выгрузка','c1_dumpdir'].forEach(id => {
