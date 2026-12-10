@@ -30,13 +30,42 @@
   .строка { display: flex; gap: 16px; align-items: flex-start; flex-wrap: wrap; }
   .колонка { flex: 1 1 420px; min-width: 360px; }
 
-  label { display: block; font-size: 12px; color: var(--тусклый); margin: 0 0 4px; }
-  input[type=text] {
+    label { display: block; font-size: 12px; color: var(--тусклый); margin: 0 0 4px; }
+  input[type=text], input[type=password], select {
     width: 100%; padding: 8px 10px; background: var(--плашка);
     border: 1px solid var(--рамка); border-radius: 6px; color: var(--текст);
     font: inherit; margin-bottom: 14px;
   }
-  input[type=text]:focus { outline: none; border-color: var(--акцент); }
+  input[type=text]:focus, input[type=password]:focus, select:focus { outline: none; border-color: var(--акцент); }
+  select { cursor: pointer; appearance: none; -webkit-appearance: none;
+    background-image: linear-gradient(45deg, transparent 50%, var(--тусклый) 50%), linear-gradient(135deg, var(--тусклый) 50%, transparent 50%);
+    background-position: calc(100% - 14px) 50%, calc(100% - 9px) 50%;
+    background-size: 5px 5px, 5px 5px; background-repeat: no-repeat; padding-right: 28px; }
+  select option { background: #151a22; color: var(--текст); }
+  .метка-с-вопросом { display:flex; align-items:center; gap:8px; margin: 0 0 4px; }
+  .метка-с-вопросом label { margin:0; }
+  .кнопка-вопрос {
+    width: 20px; height: 20px; padding: 0; border-radius: 50%;
+    border: 1px solid var(--рамка); background: #1a2030; color: var(--акцент);
+    font-size: 12px; font-weight: 700; line-height: 18px; text-align: center;
+    cursor: pointer; flex: 0 0 auto;
+  }
+  .кнопка-вопрос:hover { border-color: var(--акцент); background: #1e2a3a; }
+  .модалка-фон {
+    display: none; position: fixed; inset: 0; background: rgba(0,0,0,.55);
+    z-index: 1000; align-items: center; justify-content: center; padding: 16px;
+  }
+  .модалка-фон.показана { display: flex; }
+  .модалка {
+    background: var(--плашка); border: 1px solid var(--рамка); border-radius: 10px;
+    max-width: 640px; width: 100%; padding: 16px 18px; box-shadow: 0 10px 30px rgba(0,0,0,.35);
+  }
+  .модалка h3 { margin: 0 0 10px; font-size: 15px; }
+  .модалка p { margin: 0 0 10px; color: var(--текст); font-size: 13px; }
+  .модалка ul { margin: 0 0 12px 18px; padding: 0; }
+  .модалка li { margin: 6px 0; font-size: 13px; color: var(--текст); }
+  .модалка .мутно { color: var(--тусклый); }
+  .модалка .действия { display:flex; justify-content:flex-end; margin-top: 12px; }
 
   .операция {
     background: var(--плашка); border: 1px solid var(--рамка);
@@ -138,8 +167,11 @@
       <label for="c1_dumpdir">Каталог выгрузки XML</label>
       <input type="text" id="c1_dumpdir" placeholder="data/dump/MyBase" spellcheck="false">
       <div style="display:grid;grid-template-columns:1fr 1fr;gap:8px">
-        <div>
-          <label for="c1_dumpmode">Режим выгрузки</label>
+                <div>
+          <div class="метка-с-вопросом">
+            <label for="c1_dumpmode">Режим выгрузки</label>
+            <button type="button" class="кнопка-вопрос" id="кнопкаРежимВыгрузки" title="Что означают режимы выгрузки" aria-label="Пояснение режимов выгрузки">?</button>
+          </div>
           <select id="c1_dumpmode">
             <option value="Changes">Changes (быстрее)</option>
             <option value="Full">Full (полная)</option>
@@ -156,6 +188,18 @@
       <p class="заметка" style="margin:8px 0 10px">Пароль используется только для этого запуска и не сохраняется в settings.json. При ошибке 1cv8 (в т.ч. база/конфигуратор заняты) причина будет показана в журнале.</p>
       <button id="кнопка1С" onclick="запуститьСинхронизацию1С()">Выгрузить и обновить граф</button>
     </div>
+  </div>
+</div>
+
+<div class="модалка-фон" id="модалкаРежимВыгрузки" role="dialog" aria-modal="true" aria-labelledby="заголовокМодалкиРежима">
+  <div class="модалка">
+    <h3 id="заголовокМодалкиРежима">Режимы выгрузки конфигурации</h3>
+    <ul>
+      <li><b>Changes (быстрее)</b> — инкрементальная выгрузка. В 1cv8 добавляются флаги <code>-update -force</code> для <code>DumpConfigToFiles</code>: платформа выгружает только изменения относительно уже существующей XML-выгрузки в каталоге. Быстрее, но корректно работает, когда в каталоге есть предыдущая выгрузка той же конфигурации.</li>
+      <li><b>Full (полная)</b> — полная выгрузка. Флаги <code>-update</code>/<code>-force</code> не добавляются: конфигурация выгружается целиком заново. Дольше, но даёт полный свежий слепок. Подходит для первой выгрузки, после проблем с неполной/старой выгрузкой или когда нужно гарантированно переснять всё.</li>
+    </ul>
+    <p class="мутно">После успешной выгрузки Graph1c запускает выбранное действие: <code>update</code> (обычное обновление графа) или <code>rebuild</code> (полный пересчёт).</p>
+    <div class="действия"><button type="button" id="закрытьМодалкуРежима">Понятно</button></div>
   </div>
 </div>
 
@@ -390,6 +434,21 @@ async function запустить(имя, кнопка) {
     кнопка.disabled = false;
   }
 }
+
+function открытьМодалкуРежимаВыгрузки() {
+  document.getElementById("модалкаРежимВыгрузки").classList.add("показана");
+}
+function закрытьМодалкуРежимаВыгрузки() {
+  document.getElementById("модалкаРежимВыгрузки").classList.remove("показана");
+}
+document.getElementById("кнопкаРежимВыгрузки").addEventListener("click", открытьМодалкуРежимаВыгрузки);
+document.getElementById("закрытьМодалкуРежима").addEventListener("click", закрытьМодалкуРежимаВыгрузки);
+document.getElementById("модалкаРежимВыгрузки").addEventListener("click", (событие) => {
+  if (событие.target.id === "модалкаРежимВыгрузки") закрытьМодалкуРежимаВыгрузки();
+});
+document.addEventListener("keydown", (событие) => {
+  if (событие.key === "Escape") закрытьМодалкуРежимаВыгрузки();
+});
 
 async function запуститьСинхронизацию1С() {
   const сервер = document.getElementById("c1_server").value.trim();
