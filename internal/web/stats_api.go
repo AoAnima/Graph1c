@@ -213,7 +213,9 @@ func оценитьВыгрузку(путь string) (map[string]any, error) {
 
 	виды := make([]map[string]any, 0, len(объектыПоВидам))
 	ключи := make([]string, 0, len(объектыПоВидам))
-	for ключ := range объектыПоВидам { ключи = append(ключи, ключ) }
+	for ключ := range объектыПоВидам {
+		ключи = append(ключи, ключ)
+	}
 	sort.Strings(ключи)
 	всегоОбъектов := 0
 	for _, ключ := range ключи {
