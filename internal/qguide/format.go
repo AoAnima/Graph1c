@@ -1,10 +1,13 @@
 package qguide
 
 import (
+	"archive/zip"
 	"fmt"
+	"io"
 	"os"
 	"path/filepath"
 	"regexp"
+	"sort"
 	"strings"
 )
 
@@ -12,6 +15,181 @@ import (
 // Поддерживаются HTML/HTM (глава 8), Markdown и текстовые файлы.
 func РазобратьФайл(путь string) ([]*Раздел, error) {
 	return Загрузить(путь)
+}
+
+// РазрешитьИсточникГлавы возвращает путь к файлу, который нужно разобрать.
+// Поддерживает путь к файлу, папке или ZIP-архиву.
+// Для ZIP создаёт временный каталог и распаковывает туда безопасно.
+func РазрешитьИсточникГлавы(путь string) (файл string, формат string, временныйКаталог string, ошибка error) {
+	инфо, ошибка := os.Stat(путь)
+	if ошибка != nil {
+		return "", "", "", fmt.Errorf("источник не найден: %w", ошибка)
+	}
+	if инфо.IsDir() {
+		найденный, форматНайденного, ошибкаПоиска := найтиКандидатаВКаталоге(путь)
+		if ошибкаПоиска != nil {
+			return "", "", "", ошибкаПоиска
+		}
+		return найденный, форматНайденного, "", nil
+	}
+
+	расширение := strings.ToLower(filepath.Ext(путь))
+	if расширение == ".zip" {
+		каталог, ошибкаРаспаковки := распаковатьZipВоВременныйКаталог(путь)
+		if ошибкаРаспаковки != nil {
+			return "", "", "", ошибкаРаспаковки
+		}
+		найденный, форматНайденного, ошибкаПоиска := найтиКандидатаВКаталоге(каталог)
+		if ошибкаПоиска != nil {
+			_ = os.RemoveAll(каталог)
+			return "", "", "", ошибкаПоиска
+		}
+		return найденный, форматНайденного, каталог, nil
+	}
+
+	return путь, форматПоРасширению(расширение), "", nil
+}
+
+func форматПоРасширению(расширение string) string {
+	switch strings.ToLower(расширение) {
+	case ".html", ".htm":
+		return "html"
+	case ".md", ".markdown":
+		return "markdown"
+	case ".txt", ".text", "":
+		return "text"
+	default:
+		return "text"
+	}
+}
+
+func найтиКандидатаВКаталоге(каталог string) (string, string, error) {
+	кандидаты := make([]string, 0, 32)
+	ошибкаОбхода := filepath.WalkDir(каталог, func(путь string, запись os.DirEntry, err error) error {
+		if err != nil {
+			return err
+		}
+		if запись.IsDir() {
+			return nil
+		}
+		имя := strings.ToLower(запись.Name())
+		расш := strings.ToLower(filepath.Ext(имя))
+		switch расш {
+		case ".html", ".htm", ".md", ".markdown", ".txt", ".text":
+			кандидаты = append(кандидаты, путь)
+		}
+		return nil
+	})
+	if ошибкаОбхода != nil {
+		return "", "", fmt.Errorf("поиск источника в каталоге: %w", ошибкаОбхода)
+	}
+	if len(кандидаты) == 0 {
+		return "", "", fmt.Errorf("в каталоге %s не найдено файлов .html/.htm/.md/.txt", каталог)
+	}
+	sort.Strings(кандидаты)
+
+	приоритет := func(путь string) int {
+		имя := strings.ToLower(filepath.Base(путь))
+		расш := strings.ToLower(filepath.Ext(имя))
+		балл := 100
+		if strings.Contains(имя, "глава 8") || strings.Contains(имя, "глава8") {
+			балл -= 50
+		}
+		switch расш {
+		case ".html", ".htm":
+			балл -= 10
+		case ".md", ".markdown":
+			балл -= 5
+		case ".txt", ".text":
+			балл -= 1
+		}
+		return балл
+	}
+
+	лучший := кандидаты[0]
+	лучшийБалл := приоритет(лучший)
+	for _, кандидат := range кандидаты[1:] {
+		балл := приоритет(кандидат)
+		if балл < лучшийБалл || (балл == лучшийБалл && кандидат < лучший) {
+			лучший = кандидат
+			лучшийБалл = балл
+		}
+	}
+	return лучший, форматПоРасширению(filepath.Ext(лучший)), nil
+}
+
+func распаковатьZipВоВременныйКаталог(путь string) (string, error) {
+	читатель, ошибка := zip.OpenReader(путь)
+	if ошибка != nil {
+		return "", fmt.Errorf("открытие zip: %w", ошибка)
+	}
+	defer читатель.Close()
+
+	каталог, ошибка := os.MkdirTemp("", "graph1c-guide-*")
+	if ошибка != nil {
+		return "", fmt.Errorf("создание временного каталога: %w", ошибка)
+	}
+	корень, ошибка := filepath.Abs(каталог)
+	if ошибка != nil {
+		_ = os.RemoveAll(каталог)
+		return "", ошибка
+	}
+
+	for _, файл := range читатель.File {
+		очищенный := filepath.Clean("/" + файл.Name)
+		относительный := strings.TrimPrefix(очищенный, string(filepath.Separator))
+		if относительный == "" || относительный == "." {
+			continue
+		}
+		назначение := filepath.Join(корень, filepath.FromSlash(strings.TrimPrefix(очищенный, "/")))
+		абсолютный, ошибкаНазначения := filepath.Abs(назначение)
+		if ошибкаНазначения != nil {
+			_ = os.RemoveAll(каталог)
+			return "", fmt.Errorf("проверка пути в zip: %w", ошибкаНазначения)
+		}
+		if абсолютный != корень && !strings.HasPrefix(абсолютный, корень+string(os.PathSeparator)) {
+			_ = os.RemoveAll(каталог)
+			return "", fmt.Errorf("zip содержит небезопасный путь: %s", файл.Name)
+		}
+		if файл.FileInfo().IsDir() {
+			if ошибка := os.MkdirAll(абсолютный, 0o755); ошибка != nil {
+				_ = os.RemoveAll(каталог)
+				return "", ошибка
+			}
+			continue
+		}
+		if ошибка := os.MkdirAll(filepath.Dir(абсолютный), 0o755); ошибка != nil {
+			_ = os.RemoveAll(каталог)
+			return "", ошибка
+		}
+		источник, ошибкаОткрытия := файл.Open()
+		if ошибкаОткрытия != nil {
+			_ = os.RemoveAll(каталог)
+			return "", fmt.Errorf("чтение файла из zip: %w", ошибкаОткрытия)
+		}
+		приёмник, ошибкаСоздания := os.OpenFile(абсолютный, os.O_CREATE|os.O_WRONLY|os.O_TRUNC, 0o644)
+		if ошибкаСоздания != nil {
+			источник.Close()
+			_ = os.RemoveAll(каталог)
+			return "", ошибкаСоздания
+		}
+		_, ошибкаКопирования := io.Copy(приёмник, источник)
+		ошибкаЗакрытияПриёмника := приёмник.Close()
+		ошибкаЗакрытияИсточника := источник.Close()
+		if ошибкаКопирования != nil {
+			_ = os.RemoveAll(каталог)
+			return "", fmt.Errorf("распаковка zip: %w", ошибкаКопирования)
+		}
+		if ошибкаЗакрытияПриёмника != nil {
+			_ = os.RemoveAll(каталог)
+			return "", ошибкаЗакрытияПриёмника
+		}
+		if ошибкаЗакрытияИсточника != nil {
+			_ = os.RemoveAll(каталог)
+			return "", ошибкаЗакрытияИсточника
+		}
+	}
+	return корень, nil
 }
 
 func разобратьMarkdownФайл(путь string) ([]*Раздел, error) {
@@ -126,10 +304,6 @@ func РазобратьMarkdownТекст(текст string, имяФайла st
 		текущийТекст = append(текущийТекст, линия)
 	}
 	сброситьТекущий()
-	// Пустой корневой контейнер оставляем только если он реально контейнер.
-	if len(разделы) > 1 && strings.TrimSpace(разделы[0].Текст) == "" && len(разделы[0].Код) == 0 && разделы[0].Заголовок == strings.TrimSuffix(имяФайла, filepath.Ext(имяФайла)) {
-		// ok
-	}
 	return разделы
 }
 
