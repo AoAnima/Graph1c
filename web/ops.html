@@ -134,12 +134,14 @@
   .операция + .операция, .оп + .оп { margin-top:0; }
   .операция:hover, .оп:hover { border-color: var(--accent2); box-shadow: var(--glow); }
   .операция .верх, .оп .верх { display:flex; justify-content:space-between; gap:12px; align-items:flex-start; }
-  .операция .имя, .оп .имя { font-weight:700; font-size:15px; }
-  .операция .опис, .оп .опис { color:var(--muted); font-size:12px; margin-top:5px; line-height:1.45; }
+  .операция .название, .оп .название, .операция .имя, .оп .имя { font-weight:700; font-size:15px; color:var(--text); letter-spacing:.01em; }
+  .операция .описание, .оп .описание, .операция .опис, .оп .опис { color:var(--muted); font-size:12px; margin-top:4px; line-height:1.45; }
   .операция .мета, .оп .мета { display:flex; gap:8px; flex-wrap:wrap; margin-top:8px; }
-  .тег { font-size:11px; padding:3px 8px; border-radius:999px; border:1px solid var(--border); color:var(--muted); }
-  .тег.опасно { color:var(--warn); }
-  .тег.очень { color:var(--bad); }
+  .тег { font-size:11px; padding:3px 8px; border-radius:999px; border:1px solid var(--border); color:var(--muted); background:transparent; }
+  .тег.безопасно { color:var(--ok); border-color:color-mix(in srgb, var(--ok) 55%, var(--border)); background:color-mix(in srgb, var(--ok) 10%, transparent); }
+  .тег.пишет, .тег.опасно { color:var(--warn); border-color:color-mix(in srgb, var(--warn) 55%, var(--border)); background:color-mix(in srgb, var(--warn) 10%, transparent); }
+  .тег.сносит, .тег.очень, .тег.опасно-сносит { color:var(--bad); border-color:color-mix(in srgb, var(--bad) 55%, var(--border)); background:color-mix(in srgb, var(--bad) 12%, transparent); }
+  .сносит-лист { font-size:11px; color:var(--bad); margin-top:6px; line-height:1.4; }
 
   /* log */
   #журнал { background:#120d1a; color:#d7d0e3; border:1px solid var(--border); border-radius:12px; padding:12px; min-height:320px; max-height:520px; overflow:auto; white-space:pre-wrap; font-family: Consolas, ui-monospace, monospace; font-size:12px; line-height:1.5; }
