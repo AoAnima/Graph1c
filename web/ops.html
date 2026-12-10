@@ -105,6 +105,36 @@
   .верх { display: flex; justify-content: space-between; align-items: baseline; margin-bottom: 8px; }
   .верх h2 { font-size: 14px; margin: 0; font-weight: 600; }
   a.назад { color: var(--акцент); text-decoration: none; font-size: 13px; }
+
+#dbstats { display:grid; grid-template-columns:repeat(auto-fit,minmax(160px,1fr)); gap:10px; margin:10px 0 14px; }
+.dbcard { background:var(--панель); border:1px solid var(--рамка); border-radius:10px; padding:10px 12px; }
+.dbcard .k { font-size:11px; color:var(--тускло); text-transform:uppercase; letter-spacing:.05em; }
+.dbcard .v { font-size:22px; font-weight:700; margin-top:4px; }
+.fullness { display:inline-block; padding:4px 10px; border-radius:999px; font-size:12px; font-weight:700; }
+.fullness.ready { background:#173b2a; color:#7ee2a8; border:1px solid #2d6a4f; }
+.fullness.partial { background:#3a2f12; color:#ffd166; border:1px solid #7a5a12; }
+.fullness.empty { background:#2a1a1a; color:#ffb4a2; border:1px solid #7a3a2a; }
+.fullness.broken { background:#3a1212; color:#ff8a8a; border:1px solid #7a2a2a; }
+#progress-wrap { margin:10px 0; background:var(--панель); border:1px solid var(--рамка); border-radius:10px; padding:12px; }
+.progress-bar { height:12px; background:#0d1520; border:1px solid var(--рамка); border-radius:999px; overflow:hidden; margin:8px 0; }
+.progress-bar > div { height:100%; width:0%; background:linear-gradient(90deg,#2d6a4f,#4ea8de); transition:width .3s; }
+.progress-bar.indeterminate > div { width:35%; animation:indet 1.2s infinite linear; }
+@keyframes indet { 0%{transform:translateX(-120%);} 100%{transform:translateX(320%);} }
+.phase-list { margin:8px 0 0; padding:0; list-style:none; }
+.phase-list li { padding:4px 0; font-size:12px; color:var(--тускло); border-bottom:1px dashed #1e2a3a; }
+.phase-list li.running { color:#9ad1ff; }
+.phase-list li.done { color:#7ee2a8; }
+.phase-list li.error { color:#ff8a8a; }
+.phase-list li.skipped { color:#777; }
+.history-table { width:100%; border-collapse:collapse; font-size:12px; }
+.history-table th,.history-table td { padding:6px 8px; border-bottom:1px solid var(--рамка); text-align:left; vertical-align:top; }
+.history-table th { color:var(--тускло); font-weight:600; }
+.muted-note { color:var(--тускло); font-size:12px; margin:6px 0; }
+details.how { margin-top:12px; background:var(--панель); border:1px solid var(--рамка); border-radius:10px; padding:10px 12px; }
+details.how summary { cursor:pointer; color:var(--ссылка); font-weight:600; }
+details.how .body { margin-top:8px; color:var(--тускло); font-size:12px; line-height:1.5; }
+.btn-row { display:flex; gap:8px; flex-wrap:wrap; align-items:center; margin:8px 0; }
+
 </style>
 </head>
 <body>
@@ -148,6 +178,49 @@
 
   <div class="колонка">
     <div class="верх">
+      <h2>Состояние базы / графа</h2>
+    </div>
+    <div class="btn-row"><button type="button" id="кнопкаСтатистикаБД">Обновить статистику</button><span id="dbstats-status" class="muted-note"></span></div>
+    <div id="dbstats-fullness" style="margin:8px 0"></div>
+    <div id="dbstats"></div>
+    <div id="dbstats-kinds" class="muted-note"></div>
+  </div>
+
+  <div class="блок" style="margin-top:14px">
+    <div class="шапка"><h2>Оценка выгрузки (до запуска)</h2><div class="btn-row"><button type="button" id="кнопкаОценитьВыгрузку">Оценить выгрузку</button><span id="dumpstats-status" class="muted-note"></span></div></div>
+    <div id="dumpstats" class="muted-note">Нажмите «Оценить выгрузку», чтобы посчитать объём XML/BSL до построения графа.</div>
+  </div>
+
+  <div class="блок" style="margin-top:14px">
+    <div class="шапка"><h2>Прогресс текущей операции</h2><span id="progress-status" class="muted-note"></span></div>
+    <div id="progress-wrap">
+      <div id="progress-title" class="muted-note">Нет активной операции.</div>
+      <div class="progress-bar" id="progress-bar"><div id="progress-bar-fill"></div></div>
+      <div id="progress-meta" class="muted-note"></div>
+      <div id="progress-counters" class="muted-note"></div>
+      <ul id="progress-phases" class="phase-list"></ul>
+    </div>
+  </div>
+
+  <div class="блок" style="margin-top:14px">
+    <div class="шапка"><h2>История прогонов</h2><div class="btn-row"><button type="button" id="кнопкаИстория">Обновить историю</button></div></div>
+    <div id="ops-history" class="muted-note">История пока пустая.</div>
+  </div>
+
+  <details class="how">
+    <summary>Как это работает</summary>
+    <div class="body">
+      <p><b>1. Выгрузка 1С (sync-from-1c).</b> Runner запускает <code>1cv8.exe DESIGNER /DumpConfigToFiles</code>. Режим <b>Только изменения</b> использует <code>-update -force</code> (1С выгружает только изменённые объекты), режим <b>Полная выгрузка</b> выгружает всё. Процент выгрузки 1С недоступен — показывается индикатор выполнения и таймер.</p>
+      <p><b>2. Чтение выгрузки.</b> Graph1c читает XML/BSL из каталога выгрузки.</p>
+      <p><b>3. Разбор модулей.</b> Для модулей считается SHA-256 хеш текста. В режиме <code>update</code> обновляются только новые/изменённые модули; удалённые удаляются из графа.</p>
+      <p><b>4. Объекты и связи.</b> Загружаются объекты метаданных, ссылки типов, составы, члены.</p>
+      <p><b>5. Вызовы и граф.</b> Строятся вызовы/рёбра/счётчики.</p>
+      <p><b>update</b> — инкрементально (быстрее). <b>rebuild</b> — полная пересборка (надёжнее, но дольше).</p>
+    </div>
+  </details>
+
+  <div class="блок" style="margin-top:14px">
+    <div class="шапка">
       <h2 id="имя-журнала">Журнал</h2>
       <a class="назад" href="/">к графу</a>
     </div>
@@ -339,6 +412,7 @@ function нарисовать(операции, занято) {
 async function обновитьСписок() {
   try {
     const данные = await запрос("/api/ops");
+      if (данные && данные.runningTask) renderProgress(данные.runningTask); else if (данные && !данные.running) renderProgress(null);
     нарисовать(данные.ops, данные.busy);
     рисоватьСостояние(данные);
     текущая = данные.running;
@@ -506,6 +580,8 @@ function следить() {
 async function опросить() {
   try {
     const данные = await запрос("/api/ops/log?id=" + encodeURIComponent(текущая));
+      if (данные) renderProgress(данные);
+      if (данные && !данные.running) { загрузитьИсторию(); загрузитьСтатистикуБД(); }
     if (данные.error && !данные.log) {
       сказать(данные.error, "плохо");
       return false;
@@ -516,6 +592,7 @@ async function опросить() {
     if (!данные.running) {
       сказать(итог(данные), данные.code === 0 ? "хорошо" : "плохо");
       const свежие = await запрос("/api/ops");
+      if (свежие && свежие.runningTask) renderProgress(свежие.runningTask); else if (свежие && !свежие.running) renderProgress(null);
       нарисовать(свежие.ops, false);
       рисоватьСостояние(свежие);
       return false;
@@ -570,6 +647,101 @@ document.getElementById("журнал").addEventListener("dblclick", остан�
   // Периодически обновляем состояние сервера/БД/схемы и текущей операции.
   setInterval(() => { обновитьСписок().catch(() => {}); }, 5000);
 })();
+
+async function загрузитьСтатистикуБД() {
+  const статус = document.getElementById('dbstats-status');
+  if (!статус) return;
+  статус.textContent = 'Загрузка...';
+  try {
+    const ответ = await fetch('/api/db-stats');
+    const данные = await ответ.json();
+    const counts = данные.counts || {};
+    const fullness = данные.fullness || 'broken';
+    const reason = данные.fullnessReason || '';
+    const badge = document.getElementById('dbstats-fullness');
+    const labels = {ready:'Готова', partial:'Частично заполнена', empty:'Пустая', broken:'Ошибка/не готова'};
+    badge.innerHTML = '<span class="fullness '+fullness+'">'+(labels[fullness]||fullness)+'</span> <span class="muted-note">'+escapeHtml(reason)+'</span>';
+    const cards = [
+      ['Объекты', counts.cfg_object],
+      ['Модули', counts.cfg_module],
+      ['Объявления', counts.cfg_declaration],
+      ['Вызовы', counts.cfg_call],
+      ['Ссылки', counts.cfg_ref],
+      ['Использования', counts.cfg_use],
+    ];
+    document.getElementById('dbstats').innerHTML = cards.map(c => '<div class="dbcard"><div class="k">'+c[0]+'</div><div class="v">'+(c[1]===undefined?'—':c[1])+'</div></div>').join('');
+    const kinds = (данные.kinds||[]).slice(0,12).map(k => k.kind+': '+k.count).join(', ');
+    document.getElementById('dbstats-kinds').textContent = kinds ? 'По видам: ' + kinds : '';
+    статус.textContent = 'Обновлено ' + new Date().toLocaleTimeString();
+  } catch(e) {
+    статус.textContent = 'Ошибка: ' + e.message;
+  }
+}
+function escapeHtml(s){ return String(s||'').replace(/[&<>"']/g, m=>({ '&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;' }[m])); }
+async function оценитьВыгрузку() {
+  const статус = document.getElementById('dumpstats-status');
+  const box = document.getElementById('dumpstats');
+  статус.textContent = 'Сканирование...';
+  try {
+    const cfg = (document.getElementById('выгрузка')?.value || document.getElementById('c1_dumpdir')?.value || '').trim();
+    const ответ = await fetch('/api/dump-stats?cfg=' + encodeURIComponent(cfg));
+    const d = await ответ.json();
+    if (d.error) throw new Error(d.error);
+    const kinds = (d.kinds||[]).map(k => k.kind+': '+k.count).join(', ');
+    const warns = (d.warnings||[]).map(w => '<div style="color:#ffb4a2">⚠ '+escapeHtml(w)+'</div>').join('');
+    box.innerHTML = '<div class="muted-note">Путь: <code>'+escapeHtml(d.path||'')+'</code></div>'
+      + '<div style="margin-top:8px; display:grid; grid-template-columns:repeat(auto-fit,minmax(160px,1fr)); gap:10px;">'
+      + card('XML файлов', d.filesXml) + card('BSL модулей', d.filesBsl) + card('Всего файлов', d.filesTotal)
+      + card('Размер', (d.totalMb!=null ? Number(d.totalMb).toFixed(2)+' МБ' : '—')) + card('Объектов метаданных', d.objectsTotal) + card('Модулей-кандидатов', d.modulesCandidate)
+      + '</div>'
+      + (kinds?'<div class="muted-note" style="margin-top:8px">По видам: '+escapeHtml(kinds)+'</div>':'')
+      + warns;
+    статус.textContent = 'Готово ' + new Date().toLocaleTimeString();
+  } catch(e) { статус.textContent = 'Ошибка: ' + e.message; }
+}
+function card(k,v){ return '<div class="dbcard"><div class="k">'+escapeHtml(k)+'</div><div class="v">'+(v===undefined||v===null?'—':escapeHtml(String(v)))+'</div></div>'; }
+function renderProgress(task) {
+  const title = document.getElementById('progress-title');
+  const meta = document.getElementById('progress-meta');
+  const counters = document.getElementById('progress-counters');
+  const phases = document.getElementById('progress-phases');
+  const bar = document.getElementById('progress-bar');
+  const fill = document.getElementById('progress-bar-fill');
+  if (!title) return;
+  if (!task) { title.textContent='Нет активной операции.'; meta.textContent=''; counters.textContent=''; phases.innerHTML=''; bar.classList.remove('indeterminate'); fill.style.width='0%'; return; }
+  const p = task.progress || {};
+  const pct = Math.max(0, Math.min(100, p.overallPercent || 0));
+  const indet = !!(p.indeterminate || (!p.total && p.phase==='dump'));
+  bar.classList.toggle('indeterminate', !!indet);
+  fill.style.width = indet ? '35%' : (pct.toFixed(1)+'%');
+  title.textContent = (task.op || 'операция') + ' — ' + (p.phaseLabel || p.phase || (task.running ? 'выполняется' : 'завершено'));
+  const eta = (p.etaSeconds!=null) ? (' ETA ~'+p.etaSeconds+'с') : '';
+  meta.textContent = 'Прошло: '+(p.elapsedSeconds||0)+'с'+eta+' | '+(indet ? 'процент недоступен (длительная фаза)' : ('общий прогресс: '+pct.toFixed(1)+'%')) + (p.message?(' | '+p.message):'');
+  const c = p.counters || {};
+  const cparts = Object.keys(c).map(k=>k+': '+c[k]);
+  counters.textContent = cparts.length ? ('Счётчики: '+cparts.join(', ')) : '';
+  phases.innerHTML = (p.phases||[]).map(ph => {
+    const st = ph.status || 'pending';
+    const pct2 = ph.total>0 ? (' ('+ph.current+'/'+ph.total+', '+(ph.percent||0).toFixed(0)+'%)') : (st==='running'?' (выполняется...)':'');
+    return '<li class="'+st+'">'+escapeHtml(ph.label||ph.code)+' — '+escapeHtml(st)+pct2+(ph.message?': '+escapeHtml(ph.message):'')+'</li>';
+  }).join('');
+}
+async function загрузитьИсторию() {
+  try {
+    const ответ = await fetch('/api/ops/history?limit=20');
+    const данные = await ответ.json();
+    const items = данные.items || [];
+    const box = document.getElementById('ops-history');
+    if (!items.length) { box.textContent = 'История пока пустая.'; return; }
+    box.innerHTML = '<table class="history-table"><thead><tr><th>Время</th><th>Операция</th><th>Статус</th><th>Длительность</th><th>Детали</th></tr></thead><tbody>'
+      + items.map(it => '<tr><td>'+escapeHtml(it.started||'')+'</td><td>'+escapeHtml(it.op||'')+'</td><td>'+(it.code===0?'OK':'код '+it.code)+'</td><td>'+escapeHtml(String(it.durationSeconds||0))+'с</td><td>'+escapeHtml(it.error || (it.phase||''))+'</td></tr>').join('')
+      + '</tbody></table>';
+  } catch(e) { const box=document.getElementById('ops-history'); if(box) box.textContent = 'Ошибка: '+e.message; }
+}
+document.getElementById('кнопкаСтатистикаБД')?.addEventListener('click', загрузитьСтатистикуБД);
+document.getElementById('кнопкаОценитьВыгрузку')?.addEventListener('click', оценитьВыгрузку);
+document.getElementById('кнопкаИстория')?.addEventListener('click', загрузитьИсторию);
+
 </script>
 </body>
 </html>
