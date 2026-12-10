@@ -37,6 +37,7 @@ func TestПоказатьSQLПоиска(t *testing.T) {
 // только по полю name.
 func TestПоискПоКодовомуИмени(t *testing.T) {
 	г := живаяБаза(t)
+	справкаЗагружена(t, г)
 	запросы := []struct {
 		имя string
 		арг map[string]any
