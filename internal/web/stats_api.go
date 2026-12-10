@@ -20,7 +20,7 @@ func (п *Панель) ручкиСтатистики(м *http.ServeMux) {
 	м.HandleFunc("/api/dump-stats", func(w http.ResponseWriter, r *http.Request) {
 		путь := strings.TrimSpace(r.URL.Query().Get("cfg"))
 		if путь == "" {
-			путь = п.выгрузка
+			путь = п.текущиеНастройки().выгрузка
 		}
 		стат, ошибкаОценки := оценитьВыгрузку(путь)
 		if ошибкаОценки != nil {
