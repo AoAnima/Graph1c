@@ -76,13 +76,13 @@ func (п *Панель) статистикаБазы() map[string]any {
 	п.прочитатьМетаВКарту(мета)
 	ответ["meta"] = мета
 
-	// распределение объектов по видам
+	// распределение объектов по типам (видам метаданных)
 	типы := []map[string]any{}
 	var строки []struct {
-		Вид string `json:"kind"`
-		Количество int `json:"count"`
+		Вид        string `json:"type"`
+		Количество int    `json:"count"`
 	}
-	запрос := "SELECT kind, count() AS count FROM cfg_object GROUP BY kind ORDER BY count DESC LIMIT 30;"
+	запрос := "SELECT type, count() AS count FROM cfg_object GROUP BY type ORDER BY count DESC LIMIT 30;"
 	if ошибка := п.к.Значение(запрос, &строки); ошибка == nil {
 		for _, строка := range строки {
 			типы = append(типы, map[string]any{"kind": строка.Вид, "count": строка.Количество})
