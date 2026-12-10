@@ -180,6 +180,33 @@ func TestCallToolОшибкиОбработчика(t *testing.T) {
 	}
 }
 
+// Неизвестный метод — ошибка JSON-RPC method not found с исходным id, а не
+// молчаливый пустой успех: клиент должен понимать, что метод не поддержан.
+func TestНеизвестныйМетод(t *testing.T) {
+	s := &Server{}
+	сообщение := []byte(`{"jsonrpc":"2.0","id":"77","method":"tools/unknown","params":{}}`)
+	данные, уведомление, ошибка := s.ОбработатьСообщение(context.Background(), сообщение)
+	if ошибка != nil {
+		t.Fatalf("ОбработатьСообщение: %v", ошибка)
+	}
+	if уведомление {
+		t.Fatal("запрос с id принят за уведомление")
+	}
+	ответ := разобратьОтвет(t, данные)
+	if ответ.Error == nil {
+		t.Fatalf("неизвестный метод не дал ошибки: %s", данные)
+	}
+	if ответ.Error.Code != codeMethodNotFound {
+		t.Errorf("код %d, ожидался %d", ответ.Error.Code, codeMethodNotFound)
+	}
+	if string(ответ.ID) != `"77"` {
+		t.Errorf("id ответа %s, ожидался \"77\"", ответ.ID)
+	}
+	if !strings.Contains(ответ.Error.Message, "tools/unknown") {
+		t.Errorf("в тексте нет имени метода: %q", ответ.Error.Message)
+	}
+}
+
 // Уведомление без id не получает ответа, даже если инструмент есть.
 func TestУведомлениеБезОтвета(t *testing.T) {
 	s := &Server{Tools: []*Tool{{
