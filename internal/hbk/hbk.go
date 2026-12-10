@@ -91,6 +91,10 @@ type File struct {
 	records []Record
 	segs    []Segment
 	zr      *zip.Reader
+	// индекс — имя документа → запись архива. Строится один раз в New:
+	// линейный поиск по 50 тыс. записей на каждый документ — это больше
+	// миллиарда сравнений за загрузку справки.
+	индекс map[string]*zip.File
 }
 
 // Open открывает .hbk и находит внутри zip-архив с документацией.
@@ -135,6 +139,7 @@ func New(f *os.File) (*File, error) {
 		return nil, fmt.Errorf("hbk: zip внутри контейнера не читается: %w", err)
 	}
 	fl.zr = zr
+	fl.индекс = собратьИндекс(zr)
 	return fl, nil
 }
 
@@ -207,19 +212,32 @@ func (fl *File) Entries() []Entry {
 	return out
 }
 
+// собратьИндекс строит карту «имя документа → запись архива». При
+// дублирующихся именах сохраняется первое вхождение: именно его возвращал
+// прежний линейный поиск, и поведение менять нельзя.
+func собратьИндекс(zr *zip.Reader) map[string]*zip.File {
+	индекс := make(map[string]*zip.File, len(zr.File))
+	for _, f := range zr.File {
+		if _, есть := индекс[f.Name]; есть {
+			continue
+		}
+		индекс[f.Name] = f
+	}
+	return индекс
+}
+
 // Open возвращает распакованное содержимое документа по имени.
 func (fl *File) Open(name string) ([]byte, error) {
-	for _, f := range fl.zr.File {
-		if f.Name == name {
-			rc, err := f.Open()
-			if err != nil {
-				return nil, err
-			}
-			defer rc.Close()
-			return io.ReadAll(rc)
-		}
+	f := fl.индекс[name]
+	if f == nil {
+		return nil, fmt.Errorf("hbk: документ %q не найден", name)
 	}
-	return nil, fmt.Errorf("hbk: документ %q не найден", name)
+	rc, err := f.Open()
+	if err != nil {
+		return nil, err
+	}
+	defer rc.Close()
+	return io.ReadAll(rc)
 }
 
 // Verify проверяет CRC всех документов и возвращает число ошибок.
