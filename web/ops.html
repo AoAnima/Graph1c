@@ -129,9 +129,11 @@
   .hint { color:var(--muted); font-size:12px; margin-top:8px; line-height:1.45; }
 
   /* ops list */
-  #карточки { display:flex; flex-direction:column; gap:10px; }
-  .оп { border:1px solid var(--border); background:var(--panel2); border-radius:12px; padding:12px; }
-  .оп .верх { display:flex; justify-content:space-between; gap:10px; align-items:flex-start; }
+  #список { display:flex; flex-direction:column; gap:12px; }
+  .оп { border:1px solid var(--border); background:var(--panel2); border-radius:12px; padding:14px; box-shadow: inset 0 0 0 1px rgba(255,255,255,0.02); }
+  .оп + .оп { margin-top:0; }
+  .оп:hover { border-color: var(--accent2); box-shadow: var(--glow); }
+  .оп .верх { display:flex; justify-content:space-between; gap:12px; align-items:flex-start; }
   .оп .имя { font-weight:700; font-size:15px; }
   .оп .опис { color:var(--muted); font-size:12px; margin-top:5px; line-height:1.45; }
   .оп .мета { display:flex; gap:8px; flex-wrap:wrap; margin-top:8px; }
