@@ -380,6 +380,7 @@ func (п *Панель) Обработчик() http.Handler {
 	// раздел операций — то, за чем панель открывают чаще всего.
 	п.ручкиОпераций(м)
 	п.ручкиСтатистики(м)
+	п.ручкаИмпортаИсточникаГлавы(м)
 
 	// MCP endpoint для агентов (HTTP transport протокола MCP).
 	м.HandleFunc("/mcp", func(w http.ResponseWriter, r *http.Request) {
