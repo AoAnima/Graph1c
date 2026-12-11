@@ -18,10 +18,11 @@ import (
 func тестовыйГраф(t *testing.T, рёбра ...[3]string) *Панель {
 	t.Helper()
 	с := &снимокГрафа{
-		объекты: map[string]записьОбъекта{},
-		исход:   map[string]map[string][]string{},
-		входящ:  map[string]map[string]bool{},
-		модули:  map[string]модульПо{},
+		объекты:           map[string]записьОбъекта{},
+		исход:             map[string]map[string][]string{},
+		входящ:            map[string]map[string]bool{},
+		модули:            map[string]модульПо{},
+		модулиПоВладельцу: map[string][]модульПо{},
 	}
 	учесть := func(ключ string) {
 		if _, есть := с.объекты[ключ]; есть {

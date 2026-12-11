@@ -19,11 +19,12 @@ func TestНайтиСортируетДоОбрезания(t *testing.T) {
 	}
 	п := &Панель{}
 	п.граф.Store(&снимокГрафа{
-		объекты: объекты,
-		порядок: порядок,
-		исход:   map[string]map[string][]string{},
-		входящ:  map[string]map[string]bool{},
-		модули:  map[string]модульПо{},
+		объекты:           объекты,
+		порядок:           порядок,
+		исход:             map[string]map[string][]string{},
+		входящ:            map[string]map[string]bool{},
+		модули:            map[string]модульПо{},
+		модулиПоВладельцу: map[string][]модульПо{},
 	})
 
 	узлы := п.найти("", "", 2)
