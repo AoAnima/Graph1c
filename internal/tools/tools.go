@@ -962,75 +962,84 @@ func (г *Граф) cfgObjectGraph(ctx context.Context, args map[string]any) (*m
 		условиеOut := strings.Join(условияOut, " OR ")
 
 		до := len(рёбра)
-		if вид != "use" && (направление == "both" || направление == "out") && !обрезан {
+
+		// Все выборки уровня независимы, поэтому идут одним пакетом: одно
+		// обращение к базе вместо четырёх. Порядок операторов сохраняется —
+		// от него зависит порядок рёбер в ответе.
+		type выборка struct {
+			таблица     string
+			направление string
+			вид         string
+			запрос      string
+		}
+		var выборки []выборка
+		if вид != "use" && (направление == "both" || направление == "out") {
+			выборки = append(выборки, выборка{
+				таблица: "cfg_ref", направление: "out", вид: "ref",
+				запрос: fmt.Sprintf(
+					"SELECT in.key AS from, out.key AS to, via, name FROM cfg_ref WHERE %s LIMIT %d",
+					условиеIn, максРёбер),
+			})
+		}
+		if вид != "use" && (направление == "both" || направление == "in") {
+			выборки = append(выборки, выборка{
+				таблица: "cfg_ref", направление: "in", вид: "ref",
+				запрос: fmt.Sprintf(
+					"SELECT in.key AS from, out.key AS to, via, name FROM cfg_ref WHERE %s LIMIT %d",
+					условиеOut, максРёбер),
+			})
+		}
+		if вид != "ref" && (направление == "both" || направление == "out") {
+			выборки = append(выборки, выборка{
+				таблица: "cfg_use", направление: "out", вид: "use",
+				запрос: fmt.Sprintf(
+					"SELECT in.key AS from, out.key AS to, via, places FROM cfg_use WHERE %s LIMIT %d",
+					условиеIn, максРёбер),
+			})
+		}
+		if вид != "ref" && (направление == "both" || направление == "in") {
+			выборки = append(выборки, выборка{
+				таблица: "cfg_use", направление: "in", вид: "use",
+				запрос: fmt.Sprintf(
+					"SELECT in.key AS from, out.key AS to, via, places FROM cfg_use WHERE %s LIMIT %d",
+					условиеOut, максРёбер),
+			})
+		}
+		if len(выборки) == 0 {
+			break
+		}
+		запросы := make([]string, 0, len(выборки))
+		for _, в := range выборки {
+			запросы = append(запросы, в.запрос)
+		}
+		ответы, ошибкаОбхода := г.к.ВыполнитьКонтекст(ctx, strings.Join(запросы, ";\n"))
+		if ошибкаОбхода != nil {
+			return mcp.ErrorResult("обход графа: %v", ошибкаОбхода), nil
+		}
+		if len(ответы) < len(выборки) {
+			return mcp.ErrorResult("обход графа: база вернула %d ответов вместо %d",
+				len(ответы), len(выборки)), nil
+		}
+		for i, в := range выборки {
+			if обрезан {
+				break
+			}
 			var строки []struct {
 				От    string `json:"from"`
 				Куда  string `json:"to"`
 				Через string `json:"via"`
 				Имя   string `json:"name"`
-			}
-			if err := г.к.ЗначениеКонтекст(ctx, fmt.Sprintf(
-				"SELECT in.key AS from, out.key AS to, via, name FROM cfg_ref WHERE %s LIMIT %d",
-				условиеIn, максРёбер), &строки); err != nil {
-				return mcp.ErrorResult("обход cfg_ref (out): %v", err), nil
-			}
-			var буф []ребро
-			for _, с := range строки {
-				буф = append(буф, ребро{От: с.От, Куда: с.Куда, Через: с.Через, Имя: с.Имя, Вид: "ref"})
-			}
-			добавитьРёбра(буф)
-		}
-		if вид != "use" && (направление == "both" || направление == "in") && !обрезан {
-			var строки []struct {
-				От    string `json:"from"`
-				Куда  string `json:"to"`
-				Через string `json:"via"`
-				Имя   string `json:"name"`
-			}
-			if err := г.к.ЗначениеКонтекст(ctx, fmt.Sprintf(
-				"SELECT in.key AS from, out.key AS to, via, name FROM cfg_ref WHERE %s LIMIT %d",
-				условиеOut, максРёбер), &строки); err != nil {
-				return mcp.ErrorResult("обход cfg_ref (in): %v", err), nil
-			}
-			var буф []ребро
-			for _, с := range строки {
-				буф = append(буф, ребро{От: с.От, Куда: с.Куда, Через: с.Через, Имя: с.Имя, Вид: "ref"})
-			}
-			добавитьРёбра(буф)
-		}
-		if вид != "ref" && (направление == "both" || направление == "out") && !обрезан {
-			var строки []struct {
-				От    string `json:"from"`
-				Куда  string `json:"to"`
-				Через string `json:"via"`
 				Места int    `json:"places"`
 			}
-			if err := г.к.ЗначениеКонтекст(ctx, fmt.Sprintf(
-				"SELECT in.key AS from, out.key AS to, via, places FROM cfg_use WHERE %s LIMIT %d",
-				условиеIn, максРёбер), &строки); err != nil {
-				return mcp.ErrorResult("обход cfg_use (out): %v", err), nil
+			if err := json.Unmarshal(ответы[i].Result, &строки); err != nil {
+				return mcp.ErrorResult("обход %s (%s): %v", в.таблица, в.направление, err), nil
 			}
-			var буф []ребро
+			буф := make([]ребро, 0, len(строки))
 			for _, с := range строки {
-				буф = append(буф, ребро{От: с.От, Куда: с.Куда, Через: с.Через, Места: с.Места, Вид: "use"})
-			}
-			добавитьРёбра(буф)
-		}
-		if вид != "ref" && (направление == "both" || направление == "in") && !обрезан {
-			var строки []struct {
-				От    string `json:"from"`
-				Куда  string `json:"to"`
-				Через string `json:"via"`
-				Места int    `json:"places"`
-			}
-			if err := г.к.ЗначениеКонтекст(ctx, fmt.Sprintf(
-				"SELECT in.key AS from, out.key AS to, via, places FROM cfg_use WHERE %s LIMIT %d",
-				условиеOut, максРёбер), &строки); err != nil {
-				return mcp.ErrorResult("обход cfg_use (in): %v", err), nil
-			}
-			var буф []ребро
-			for _, с := range строки {
-				буф = append(буф, ребро{От: с.От, Куда: с.Куда, Через: с.Через, Места: с.Места, Вид: "use"})
+				буф = append(буф, ребро{
+					От: с.От, Куда: с.Куда, Через: с.Через,
+					Имя: с.Имя, Места: с.Места, Вид: в.вид,
+				})
 			}
 			добавитьРёбра(буф)
 		}
