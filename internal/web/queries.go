@@ -1,6 +1,7 @@
 package web
 
 import (
+	"encoding/json"
 	"fmt"
 	"log"
 	"os"
@@ -697,10 +698,6 @@ func (п *Панель) связиМетода(имя string, лимит int) (*
 		Зовут:    []Связь{},
 		Зовёт:    []Связь{},
 	}
-	// Виды и имена проставляются на выходе, а не по ходу: списки собираются
-	// несколькими запросами с ранними возвратами, и дополнять их в каждом месте
-	// — значит забыть в одном.
-	defer п.дополнитьВидами(о)
 	if имя == "" {
 		о.Найден = false
 		о.Причина = "пустое имя метода"
@@ -708,15 +705,32 @@ func (п *Панель) связиМетода(имя string, лимит int) (*
 	}
 	запись := "type::record('cfg_method', " + кавычка(имя) + ")"
 
+	// Объявления и вызывающие не зависят друг от друга, поэтому идут одним
+	// пакетом: два запроса — одно обращение к базе вместо двух. Вид и имя
+	// объекта-владельца берутся сразу через module.owner: отдельный запрос
+	// видов больше не нужен.
+	запросОбъявлений := "SELECT module.owner.key AS object, module.path AS path, line " +
+		"FROM cfg_declaration WHERE method = " + запись + " ORDER BY line"
+	запросВызывающих := "SELECT module.owner.key AS object, " +
+		"module.owner.type AS kind, module.owner.name AS name, count() AS places " +
+		"FROM cfg_call WHERE out = " + запись + " AND module.owner != NONE " +
+		"GROUP BY object, kind, name ORDER BY places DESC LIMIT " + fmt.Sprint(лимит)
+	ответы, ошибкаПакета := п.к.Выполнить(запросОбъявлений + ";\n" + запросВызывающих)
+	if ошибкаПакета != nil {
+		return nil, fmt.Errorf("чтение связей метода %s: %w", имя, ошибкаПакета)
+	}
+	if len(ответы) < 2 {
+		return nil, fmt.Errorf("чтение связей метода %s: база вернула %d ответов вместо 2",
+			имя, len(ответы))
+	}
+
 	var объявления []struct {
 		Ключ   string `json:"object"`
 		Путь   string `json:"path"`
 		Строка int    `json:"line"`
 	}
-	if err := п.спросить(
-		"SELECT module.owner.key AS object, module.path AS path, line "+
-			"FROM cfg_declaration WHERE method = "+запись+" ORDER BY line", &объявления); err != nil {
-		return nil, fmt.Errorf("чтение объявлений метода %s: %w", имя, err)
+	if err := json.Unmarshal(ответы[0].Result, &объявления); err != nil {
+		return nil, fmt.Errorf("разбор объявлений метода %s: %w", имя, err)
 	}
 	пути := make([]string, 0, len(объявления))
 	for _, д := range объявления {
@@ -728,19 +742,21 @@ func (п *Панель) связиМетода(имя string, лимит int) (*
 	// владелец модуля отдаётся базой, дополнительных запросов не нужно.
 	var зовут []struct {
 		Ключ  string `json:"object"`
+		Вид   string `json:"kind"`
+		Имя   string `json:"name"`
 		Места int    `json:"places"`
 	}
-	if err := п.спросить(
-		"SELECT module.owner.key AS object, count() AS places FROM cfg_call "+
-			"WHERE out = "+запись+" AND module.owner != NONE GROUP BY object "+
-			"ORDER BY places DESC LIMIT "+fmt.Sprint(лимит), &зовут); err != nil {
-		return nil, fmt.Errorf("чтение вызывающих %s: %w", имя, err)
+	if err := json.Unmarshal(ответы[1].Result, &зовут); err != nil {
+		return nil, fmt.Errorf("разбор вызывающих %s: %w", имя, err)
 	}
 	for _, з := range зовут {
 		if з.Ключ == "" {
 			continue
 		}
-		о.Зовут = append(о.Зовут, Связь{Ключ: з.Ключ, Сторона: "вызывает", Места: з.Места})
+		о.Зовут = append(о.Зовут, Связь{
+			Ключ: з.Ключ, Вид: з.Вид, Имя: з.Имя,
+			Сторона: "вызывает", Места: з.Места,
+		})
 		о.ВсегоЗовут += з.Места
 	}
 
@@ -791,30 +807,34 @@ func (п *Панель) связиМетода(имя string, лимит int) (*
 		упоминания = append(упоминания, "type::record('cfg_method', "+кавычка(з.Имя)+")")
 	}
 	var владельцы []struct {
-		Имя  string `json:"name"`
-		Ключ string `json:"object"`
+		Метод string `json:"name"`
+		Ключ  string `json:"object"`
+		Вид   string `json:"kind"`
+		Имя   string `json:"owner_name"`
 	}
 	if err := п.спросить(
-		"SELECT method AS name, module.owner.key AS object FROM cfg_declaration "+
+		"SELECT method AS name, module.owner.key AS object, module.owner.type AS kind, "+
+			"module.owner.name AS owner_name FROM cfg_declaration "+
 			"WHERE method IN ["+strings.Join(упоминания, ", ")+"]", &владельцы); err != nil {
 		return nil, fmt.Errorf("чтение владельцев вызываемых: %w", err)
 	}
-	объектМетода := make(map[string]string, len(владельцы))
+	type владелец struct{ ключ, вид, имя string }
+	объектМетода := make(map[string]владелец, len(владельцы))
 	for _, в := range владельцы {
 		if в.Ключ != "" {
-			объектМетода[снятьОбёртку(в.Имя)] = в.Ключ
+			объектМетода[снятьОбёртку(в.Метод)] = владелец{в.Ключ, в.Вид, в.Имя}
 		}
 	}
 	склеено := map[string]*Связь{}
 	for _, з := range зовёт {
-		к := объектМетода[з.Имя]
-		if к == "" {
+		в, есть := объектМетода[з.Имя]
+		if !есть {
 			continue // метод платформы или потерянная ссылка
 		}
-		с := склеено[к]
+		с := склеено[в.ключ]
 		if с == nil {
-			с = &Связь{Ключ: к, Сторона: "вызывается"}
-			склеено[к] = с
+			с = &Связь{Ключ: в.ключ, Вид: в.вид, Имя: в.имя, Сторона: "вызывается"}
+			склеено[в.ключ] = с
 		}
 		с.Места += з.Места
 		о.ВсегоЗовёт += з.Места
@@ -827,49 +847,6 @@ func (п *Панель) связиМетода(имя string, лимит int) (*
 		о.Зовёт = о.Зовёт[:лимит]
 	}
 	return о, nil
-}
-
-// дополнитьВидами проставляет вид и имя объекта в списках связей.
-//
-// Без этого карточка на холсте рисует вместо вида прочерк и красится цветом по
-// умолчанию: панели нужен вид объекта, а в ответе был только ключ вида.Имя.
-// Ключи собираются в один запрос, а не по одному на связь.
-func (п *Панель) дополнитьВидами(о *СвязиМетода) {
-	нужны := make([]string, 0, len(о.Зовут)+len(о.Зовёт))
-	for _, с := range о.Зовут {
-		нужны = append(нужны, кавычка(с.Ключ))
-	}
-	for _, с := range о.Зовёт {
-		нужны = append(нужны, кавычка(с.Ключ))
-	}
-	if len(нужны) == 0 {
-		return
-	}
-	var строки []struct {
-		Ключ string `json:"key"`
-		Вид  string `json:"type"`
-		Имя  string `json:"name"`
-	}
-	if err := п.спросить(
-		"SELECT key, type, name FROM cfg_object WHERE key IN ["+strings.Join(нужны, ", ")+"]",
-		&строки); err != nil {
-		log.Printf("виды объектов для метода %s: %v", о.Имя, err)
-		return
-	}
-	видПо := make(map[string][2]string, len(строки))
-	for _, с := range строки {
-		видПо[с.Ключ] = [2]string{с.Вид, с.Имя}
-	}
-	подставить := func(список []Связь) {
-		for i := range список {
-			if в, есть := видПо[список[i].Ключ]; есть {
-				список[i].Вид = в[0]
-				список[i].Имя = в[1]
-			}
-		}
-	}
-	подставить(о.Зовут)
-	подставить(о.Зовёт)
 }
 
 func (п *Панель) подробности(ключ string) (*Подробности, error) {
