@@ -511,7 +511,7 @@ func кавычка(s string) string {
 
 // запись — type::record('таблица', 'Ключ').
 func запись(таблица, ключ string) string {
-	return fmt.Sprintf("type::record(%s, %s)", кавычка(таблица), кавычка(ключ))
+	return store.Запись(таблица, ключ)
 }
 
 var синонимыВида = map[string]string{
