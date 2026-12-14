@@ -71,12 +71,13 @@ func TestЗагрузитьКодПишетТелоПервогоОбъявле�
 
 	var запрос string
 	for _, р := range журнал() {
-		if strings.HasPrefix(р, "INSERT INTO cfg_method ") {
+		if strings.HasPrefix(р, "INSERT INTO cfg_method ") &&
+			strings.Contains(р, "'Общая'") {
 			запрос = р
 		}
 	}
 	if запрос == "" {
-		t.Fatal("запроса к cfg_method не было")
+		t.Fatal("запроса к cfg_method с телом не было")
 	}
 	if !strings.Contains(запрос, "ТелоА") {
 		t.Errorf("в cfg_method нет тела первого объявления: %s", запрос)

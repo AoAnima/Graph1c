@@ -440,6 +440,10 @@ func Сверить(к *store.Клиент, журнал func(string, ...any)) e
 		{"cfg_call без конца", "SELECT count() FROM cfg_call WHERE out = NONE GROUP ALL"},
 		{"объявлений без метода", "SELECT count() FROM cfg_declaration WHERE method = NONE GROUP ALL"},
 		{"объявлений без модуля", "SELECT count() FROM cfg_declaration WHERE module = NONE GROUP ALL"},
+		// P-19: у объявленного метода обязан быть вид. Пустое тело допустимо —
+		// пустая процедура законна, поэтому body в жёсткую сверку не входит.
+		{"объявленных методов без вида",
+			"SELECT count() FROM cfg_method WHERE declared > 0 AND kind = '' GROUP ALL"},
 		// Ребро может формально существовать, указывая на запись, которой
 		// нет: out.key окажется пустым. Такие рёбра невидимы без этой проверки.
 		{"cfg_ref с несуществующим концом",
