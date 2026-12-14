@@ -63,7 +63,10 @@ bin\graph1c-runner.exe serve  -config ut11
 ```
 
 Реестр — `bin\graph1c-configs.json`; он локальный и в git не попадает.
-Подробности, правила ID и ограничения — в [CONFIGS.md](CONFIGS.md).
+После `configs add` первая запись становится конфигурацией по умолчанию:
+`bin\graph1c-runner.exe` без аргументов и без явных `-ns`/`-db`/`-cfg`/`-listen`
+обслуживает именно её. Подробности, правила ID и ограничения — в
+[CONFIGS.md](CONFIGS.md).
 
 ## Сборка
 
