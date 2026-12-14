@@ -47,6 +47,24 @@ OpenCode запускает MCP как stdio-команду, поэтому ис
 
 Обёртка не содержит логики инструментов — она только проксирует stdio в HTTP `/mcp` запущенного `graph1c-runner.exe`.
 
+## Несколько конфигураций
+
+Один экземпляр SurrealDB хранит несколько конфигураций 1С: одна конфигурация =
+одно пространство имён, у каждой свой MCP endpoint и своя панель.
+
+```powershell
+bin\graph1c-runner.exe configs add -id ut10 -cfg "C:\Выгрузки\УТ10" -panel 127.0.0.1:8099
+bin\graph1c-runner.exe ingest -config ut10
+bin\graph1c-runner.exe serve  -config ut10
+
+bin\graph1c-runner.exe configs add -id ut11 -cfg "C:\Выгрузки\УТ11" -panel 127.0.0.1:8100
+bin\graph1c-runner.exe ingest -config ut11
+bin\graph1c-runner.exe serve  -config ut11
+```
+
+Реестр — `bin\graph1c-configs.json`; он локальный и в git не попадает.
+Подробности, правила ID и ограничения — в [CONFIGS.md](CONFIGS.md).
+
 ## Сборка
 
 ```powershell
