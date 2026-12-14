@@ -103,6 +103,11 @@ type Config struct {
 	// Errors — файлы, которые не разобрались. Молчать о них нельзя: агент
 	// решит, что объекта не существует, и станет выдумывать его содержимое.
 	Errors []string
+	// Warnings — виды объектов, которых не было в таблице, но которые удалось
+	// разобрать по имени элемента XML. Они попали в граф, но их стоит знать:
+	// русское имя могло остаться английским, а новый вид — не покрытым
+	// специальными правилами разбора.
+	Warnings []string
 }
 
 // узел — элемент разобранного XML. Общий узел вместо жёстких структур
@@ -266,6 +271,7 @@ type видОбъекта struct {
 
 var видыОбъектов = []видОбъекта{
 	{"AccumulationRegisters", "РегистрНакопления", "AccumulationRegister"},
+	{"AccountingRegisters", "РегистрБухгалтерии", "AccountingRegister"},
 	{"InformationRegisters", "РегистрСведений", "InformationRegister"},
 	{"CalculationRegisters", "РегистрРасчёта", "CalculationRegister"},
 	{"Catalogs", "Справочник", "Catalog"},
@@ -274,6 +280,7 @@ var видыОбъектов = []видОбъекта{
 	{"Reports", "Отчёт", "Report"},
 	{"DataProcessors", "Обработка", "DataProcessor"},
 	{"CommonModules", "ОбщийМодуль", "CommonModule"},
+	{"CommonPictures", "ОбщаяКартинка", "CommonPicture"},
 	{"CommonAttributes", "ОбщийРеквизит", "CommonAttribute"},
 	{"CommonCommands", "ОбщаяКоманда", "CommonCommand"},
 	{"CommonForms", "ОбщаяФорма", "CommonForm"},
@@ -281,16 +288,23 @@ var видыОбъектов = []видОбъекта{
 	{"Constants", "Константа", "Constant"},
 	{"Sequences", "Последовательность", "Sequence"},
 	{"DocumentJournals", "ЖурналДокументов", "DocumentJournal"},
+	{"DocumentNumerators", "НумераторДокументов", "DocumentNumerator"},
 	{"BusinessProcesses", "БизнесПроцесс", "BusinessProcess"},
 	{"Tasks", "Задача", "Task"},
 	{"ChartsOfCharacteristicTypes", "ПланВидовХарактеристик", "ChartOfCharacteristicType"},
 	{"ChartsOfAccounts", "ПланСчетов", "ChartOfAccounts"},
+	{"ChartsOfCalculationTypes", "ПланВидовРасчёта", "ChartOfCalculationTypes"},
 	{"XDTOPackages", "ПакетXDTO", "XDTOPackage"},
 	{"ExchangePlans", "ПланОбмена", "ExchangePlan"},
 	{"HTTPServices", "HTTPСервис", "HTTPService"},
 	{"WebServices", "WebСервис", "WebService"},
+	{"WSReferences", "WSСсылка", "WSReference"},
 	{"ScheduledJobs", "РегламентноеЗадание", "ScheduledJob"},
 	{"Subsystems", "Подсистема", "Subsystem"},
+	{"Languages", "Язык", "Language"},
+	{"Styles", "Стиль", "Style"},
+	{"ExternalDataSources", "ВнешнийИсточникДанных", "ExternalDataSource"},
+	{"IntegrationServices", "СервисИнтеграции", "IntegrationService"},
 	{"FilterCriteria", "КритерийОтбора", "FilterCriterion"},
 	{"SettingsStorages", "ХранилищеНастроек", "SettingsStorage"},
 	{"StyleItems", "ЭлементСтиля", "StyleItem"},
@@ -315,10 +329,10 @@ func Load(root string) (*Config, error) {
 	// Файлы сначала перечисляются в детерминированном порядке, а разбираются
 	// параллельно. XML-разбор — чистая CPU-работа: разобратьОбъект читает
 	// только свой файл и соседние макеты, общих изменяемых структур нет.
-	задания := собратьЗаданияРазбора(root)
+	задания, предупреждения := собратьЗаданияРазбора(root)
 	результаты := разобратьЗадания(задания, runtime.NumCPU())
 
-	cfg := &Config{Stats: map[string]int{}}
+	cfg := &Config{Stats: map[string]int{}, Warnings: предупреждения}
 	for i, р := range результаты {
 		задание := задания[i]
 		if р.ошибка != nil {
