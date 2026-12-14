@@ -171,22 +171,25 @@ func TestВставитьРёбраПоляИТайблицаПроверяет(
 		t.Fatal(err)
 	}
 	запросы := журнал()
-	if len(запросы) != 2 {
-		t.Fatalf("пачек %d, ждали 2", len(запросы))
+	if len(запросы) != 1 {
+		t.Fatalf("запросов %d, ждали 1: две пачки склеиваются в одно тело", len(запросы))
 	}
 	if !strings.HasPrefix(запросы[0], "INSERT RELATION INTO cfg_ref (in, out, via, name) VALUES ") {
 		t.Errorf("неожиданные поля cfg_ref: %s", запросы[0])
+	}
+	if строк := strings.Count(запросы[0], "INSERT RELATION INTO cfg_ref"); строк != 2 {
+		t.Errorf("в теле %d INSERT, ждали 2: %s", строк, запросы[0])
 	}
 
 	if err := вставитьРёбра(к, "cfg_call", []string{`{in: cfg_method:А, out: cfg_method:Б, line: 1, module: "M", full: "F"}`}, 10); err != nil {
 		t.Fatal(err)
 	}
 	запросы = журнал()
-	if len(запросы) != 3 {
-		t.Fatalf("после cfg_call запросов %d, ждали 3", len(запросы))
+	if len(запросы) != 2 {
+		t.Fatalf("после cfg_call запросов %d, ждали 2", len(запросы))
 	}
-	if !strings.HasPrefix(запросы[2], "INSERT RELATION INTO cfg_call (in, out, line, module, full) VALUES ") {
-		t.Errorf("неожиданные поля cfg_call: %s", запросы[2])
+	if !strings.HasPrefix(запросы[1], "INSERT RELATION INTO cfg_call (in, out, line, module, full) VALUES ") {
+		t.Errorf("неожиданные поля cfg_call: %s", запросы[1])
 	}
 
 	if err := вставитьРёбра(к, "cfg_use", рёбра, 10); err == nil {
