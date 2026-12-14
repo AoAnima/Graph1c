@@ -62,6 +62,26 @@ func TestLoadМасштабнаяВыгрузка(t *testing.T) {
 	}
 }
 
+// BenchmarkLoadНастоящаяВыгрузка меряет чтение XML-объектов на реальной
+// выгрузке. Без GRAPH1C_SCALE_DUMP пропускается.
+func BenchmarkLoadНастоящаяВыгрузка(b *testing.B) {
+	корень := os.Getenv("GRAPH1C_SCALE_DUMP")
+	if корень == "" {
+		b.Skip("GRAPH1C_SCALE_DUMP не задан")
+	}
+	b.ReportAllocs()
+	b.ResetTimer()
+	for i := 0; i < b.N; i++ {
+		cfg, err := Load(корень)
+		if err != nil {
+			b.Fatal(err)
+		}
+		if i == 0 {
+			b.Logf("объектов %d, ошибок %d", len(cfg.Objects), len(cfg.Errors))
+		}
+	}
+}
+
 // TestLoadНастоящаяВыгрузка — необязательный прогон на настоящей выгрузке.
 // Без GRAPH1C_SCALE_DUMP тест пропускается.
 func TestLoadНастоящаяВыгрузка(t *testing.T) {

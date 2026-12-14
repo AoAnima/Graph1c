@@ -30,6 +30,7 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"runtime"
 	"sort"
 	"strconv"
 	"strings"
@@ -310,28 +311,24 @@ func Load(root string) (*Config, error) {
 	if st, err := os.Stat(root); err != nil || !st.IsDir() {
 		return nil, fmt.Errorf("выгрузка конфигурации не найдена: %s", root)
 	}
-	cfg := &Config{Stats: map[string]int{}}
 
-	for _, вид := range видыОбъектов {
-		каталог := filepath.Join(root, вид.Каталог)
-		entries, err := os.ReadDir(каталог)
-		if err != nil {
-			continue // каталога нет — нормально, не все типы есть в любой конфигурации
+	// Файлы сначала перечисляются в детерминированном порядке, а разбираются
+	// параллельно. XML-разбор — чистая CPU-работа: разобратьОбъект читает
+	// только свой файл и соседние макеты, общих изменяемых структур нет.
+	задания := собратьЗаданияРазбора(root)
+	результаты := разобратьЗадания(задания, runtime.NumCPU())
+
+	cfg := &Config{Stats: map[string]int{}}
+	for i, р := range результаты {
+		задание := задания[i]
+		if р.ошибка != nil {
+			cfg.Errors = append(cfg.Errors,
+				fmt.Sprintf("%s/%s: %v",
+					задание.вид.Каталог, filepath.Base(задание.файл), р.ошибка))
+			continue
 		}
-		for _, e := range entries {
-			if e.IsDir() || !strings.EqualFold(filepath.Ext(e.Name()), ".xml") {
-				continue
-			}
-			file := filepath.Join(каталог, e.Name())
-			obj, err := разобратьОбъект(file, вид)
-			if err != nil {
-				cfg.Errors = append(cfg.Errors,
-					fmt.Sprintf("%s/%s: %v", вид.Каталог, e.Name(), err))
-				continue
-			}
-			cfg.Objects = append(cfg.Objects, *obj)
-			cfg.Stats[вид.Русский]++
-		}
+		cfg.Objects = append(cfg.Objects, *р.объект)
+		cfg.Stats[задание.вид.Русский]++
 	}
 
 	sort.Slice(cfg.Objects, func(i, j int) bool {
