@@ -22,10 +22,25 @@
   #nodes{position:absolute;inset:0}
 
   .панель{position:absolute;background:var(--панель);border:1px solid var(--рамка);border-radius:8px;padding:10px 12px;z-index:5}
-  #слева{left:12px;top:12px;width:min(290px,25vw);display:flex;flex-direction:column;gap:8px;max-height:calc(100vh - 24px);overflow:auto}
+  /* Сайдбар конфигураций — всегда слева, остальные панели сдвинуты вправо. */
+  #сайдбар{position:absolute;left:0;top:0;bottom:0;width:252px;z-index:8;background:#131720;border-right:1px solid var(--рамка);
+    padding:12px 10px;display:flex;flex-direction:column;gap:10px;overflow:auto}
+  #сайдбар h2{font-size:13px;margin:0;font-weight:600}
+  #сайдбар .подзаголовок{margin-top:0}
+  #сайдбар .кнопка{width:100%;text-align:left}
+  #списокКонфигураций{list-style:none;margin:0;padding:0;display:flex;flex-direction:column;gap:3px}
+  #списокКонфигураций li{border:1px solid transparent;border-radius:5px;padding:5px 7px;cursor:pointer;background:#1b212c}
+  #списокКонфигураций li:hover{border-color:var(--рамка);background:#232c3a}
+  #списокКонфигураций li.активная{border-color:var(--акцент)}
+  #списокКонфигураций .имя{font-weight:600;display:block;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+  #списокКонфигураций .деталь{font-size:10.5px;color:var(--тусклый)}
+  #формаКонфигурации,#панельДействий{display:none;flex-direction:column;gap:7px;border-top:1px solid var(--рамка);padding-top:9px}
+  #панельДействий .строка>.кнопка{text-align:center}
+  #статусЗадачи{font-size:11px;color:var(--тусклый);min-height:16px;word-break:break-word}
+  #слева{left:264px;top:12px;width:min(290px,25vw);display:flex;flex-direction:column;gap:8px;max-height:calc(100vh - 24px);overflow:auto}
   #справа{right:12px;top:12px;width:min(320px,25vw);max-height:calc(100vh - 24px);overflow:auto;display:none}
-  #снизу{left:12px;bottom:12px;font-size:11px;color:var(--тусклый);padding:6px 10px}
-  #сверху{left:12px;bottom:48px;display:flex;gap:6px;align-items:center;flex-wrap:wrap}
+  #снизу{left:264px;bottom:12px;font-size:11px;color:var(--тусклый);padding:6px 10px}
+  #сверху{left:264px;bottom:48px;display:flex;gap:6px;align-items:center;flex-wrap:wrap}
 
   h1{font-size:14px;margin:0;font-weight:600}
   .подзаголовок{font-size:11px;color:var(--тусклый);margin:2px 0 0}
@@ -267,6 +282,54 @@
   .уровни-подсказ{font-size:10px;color:var(--тусклый);margin-top:7px;line-height:1.35}</style>
 </head>
 <body>
+<aside id="сайдбар">
+  <h2>Конфигурации 1С</h2>
+  <button class="кнопка" id="добавитьКонфигурацию">+ Добавить новую конфигурацию</button>
+
+  <div>
+    <label for="графКонфигурация">Конфигурация графа</label>
+    <select id="графКонфигурация"><option value="">— не выбрана —</option></select>
+  </div>
+
+  <div id="формаКонфигурации">
+    <div>
+      <label for="новыйID">ID (латиница, цифры, - и _)</label>
+      <input type="text" id="новыйID" placeholder="например: ut11">
+    </div>
+    <div>
+      <label for="новоеНазвание">Название</label>
+      <input type="text" id="новоеНазвание" placeholder="например: УТ 11 Мини">
+    </div>
+    <div>
+      <label for="новыйDump">Каталог XML-выгрузки</label>
+      <input type="text" id="новыйDump" placeholder="C:\...\Конфигурация">
+    </div>
+    <div>
+      <label for="новыйNS">Пространство имён (пусто = ID)</label>
+      <input type="text" id="новыйNS" placeholder="utt11">
+    </div>
+    <div class="строка">
+      <button class="кнопка" id="создатьКонфигурацию">создать и загрузить</button>
+      <button class="кнопка" id="отменитьКонфигурацию">отмена</button>
+    </div>
+  </div>
+
+  <ul id="списокКонфигураций"></ul>
+
+  <div id="панельДействий">
+    <strong id="имяДействий"></strong>
+    <div class="строка">
+      <button class="кнопка" id="загрузитьКонфигурацию">загрузить</button>
+      <button class="кнопка" id="обновитьКонфигурацию">обновить</button>
+    </div>
+    <div class="строка">
+      <button class="кнопка" id="выбратьКонфигурацию">сделать активной</button>
+      <button class="кнопка" id="удалитьКонфигурацию">удалить</button>
+    </div>
+    <div id="статусЗадачи"></div>
+  </div>
+</aside>
+
 <div id="canvasWrap">
   <div id="viewport">
     <svg id="edges" width="10000" height="10000"></svg>
@@ -370,6 +433,152 @@
 
 <script>
 "use strict";
+
+/* Конфигурации: один runner, одно пространство имён на конфигурацию.
+   Выбор графа живёт в этом файле и добавляется во все /api-запросы, поэтому
+   старым обработчикам не нужно знать про config_id. */
+let текущийConfigID = localStorage.getItem("graph1c-config") || "";
+let выбраннаяДляДействий = "";
+let таймерЗадачи = null;
+const исходныйFetch = window.fetch.bind(window);
+window.fetch = function(вход, init){
+  if(typeof вход === "string" && вход.startsWith("/api/")){
+    const у = new URL(вход, location.origin);
+    if(текущийConfigID && !у.searchParams.has("config_id")) у.searchParams.set("config_id", текущийConfigID);
+    return исходныйFetch(у.pathname + у.search + у.hash, init);
+  }
+  return исходныйFetch(вход, init);
+};
+
+async function apiFetch(p, init){
+  const r = await fetch(p, init);
+  if(!r.ok){ let t=r.statusText; try{const j=await r.json(); if(j.error)t=j.error}catch(_){} throw new Error(t); }
+  return r.json();
+}
+function текстЗадачи(з){
+  if(!з) return "задач нет";
+  return `${з.config_id} · ${з.kind} · ${з.state}${з.stage ? " · " + з.stage : ""}${з.error ? " · " + з.error : ""}`;
+}
+async function обновитьСтатус(){
+  if(!выбраннаяДляДействий) return;
+  try{
+    const д = await apiFetch("/api/configs/" + encodeURIComponent(выбраннаяДляДействий) + "/status");
+    document.getElementById("статусЗадачи").textContent = текстЗадачи(д.task);
+    if(!д.task || д.task.state === "done" || д.task.state === "error"){
+      if(таймерЗадачи){ clearInterval(таймерЗадачи); таймерЗадачи = null; }
+      await загрузитьСписокКонфигураций();
+      // Если загружена та конфигурация, чей граф открыт, перечитаем его.
+      if(выбраннаяДляДействий === текущийConfigID) await старт();
+    }
+  }catch(e){ document.getElementById("статусЗадачи").textContent = "ошибка статуса: " + e.message; }
+}
+function следитьЗаЗадачей(){
+  if(таймерЗадачи) clearInterval(таймерЗадачи);
+  таймерЗадачи = setInterval(обновитьСтатус, 1500);
+}
+async function загрузитьСписокКонфигураций(){
+  const д = await apiFetch("/api/configs");
+  const список = document.getElementById("списокКонфигураций");
+  const выбор = document.getElementById("графКонфигурация");
+  список.innerHTML = "";
+  выбор.innerHTML = '<option value="">— не выбрана —</option>';
+  const известные = new Set((д.configs || []).map(к => к.id));
+  for(const к of (д.configs || [])){
+    const li = document.createElement("li");
+    if(к.id === выбраннаяДляДействий) li.className = "активная";
+    li.innerHTML = `<span class="имя">${esc(к.title || к.id)}</span>` +
+      `<span class="деталь">${esc(к.id)} · ${esc(к.ns)} · ${к.objects || 0} объектов</span>`;
+    li.onclick = () => показатьПанельДействий(к.id, к.title || к.id);
+    список.appendChild(li);
+    const вариант = document.createElement("option");
+    вариант.value = к.id;
+    вариант.textContent = `${к.title || к.id} (${к.id})`;
+    выбор.appendChild(вариант);
+  }
+  // В браузере мог остаться ID уже удалённой конфигурации — такой выбор
+  // ломает все запросы графа неочевидной ошибкой.
+  if(текущийConfigID && !известные.has(текущийConfigID)){
+    текущийConfigID = "";
+    localStorage.removeItem("graph1c-config");
+  }
+  if(!текущийConfigID && д.active){
+    текущийConfigID = д.active;
+    localStorage.setItem("graph1c-config", текущийConfigID);
+  }
+  выбор.value = текущийConfigID;
+}
+function показатьПанельДействий(id, название){
+  выбраннаяДляДействий = id;
+  document.getElementById("имяДействий").textContent = название || id;
+  document.getElementById("панельДействий").style.display = "flex";
+  [...document.querySelectorAll("#списокКонфигураций li")].forEach((li, i) => {
+    li.classList.toggle("активная", (li.querySelector(".деталь")?.textContent || "").startsWith(id + " · "));
+  });
+  обновитьСтатус();
+}
+async function поставитьЗадачу(вид){
+  if(!выбраннаяДляДействий) return;
+  try{
+    await apiFetch(`/api/configs/${encodeURIComponent(выбраннаяДляДействий)}/${вид}`, {method:"POST"});
+    document.getElementById("статусЗадачи").textContent = "задача поставлена в очередь";
+    следитьЗаЗадачей();
+  }catch(e){ document.getElementById("статусЗадачи").textContent = "ошибка: " + e.message; }
+}
+async function создатьКонфигурацию(){
+  const id = document.getElementById("новыйID").value.trim();
+  const тело = {
+    id: id,
+    title: document.getElementById("новоеНазвание").value.trim(),
+    dump: document.getElementById("новыйDump").value.trim(),
+    ns: document.getElementById("новыйNS").value.trim()
+  };
+  try{
+    await apiFetch("/api/configs", {method:"POST", headers:{"Content-Type":"application/json"}, body:JSON.stringify(тело)});
+    document.getElementById("формаКонфигурации").style.display = "none";
+    выбраннаяДляДействий = id;
+    await загрузитьСписокКонфигураций();
+    показатьПанельДействий(id, тело.title || id);
+    await поставитьЗадачу("load");
+  }catch(e){ document.getElementById("статусЗадачи").textContent = "ошибка создания: " + e.message; }
+}
+function инициализацияКонфигураций(){
+  document.getElementById("добавитьКонфигурацию").onclick = () => {
+    document.getElementById("формаКонфигурации").style.display = "flex";
+    document.getElementById("новыйID").focus();
+  };
+  document.getElementById("отменитьКонфигурацию").onclick = () => {
+    document.getElementById("формаКонфигурации").style.display = "none";
+  };
+  document.getElementById("создатьКонфигурацию").onclick = создатьКонфигурацию;
+  document.getElementById("загрузитьКонфигурацию").onclick = () => поставитьЗадачу("load");
+  document.getElementById("обновитьКонфигурацию").onclick = () => поставитьЗадачу("update");
+  document.getElementById("выбратьКонфигурацию").onclick = async () => {
+    try{
+      await apiFetch(`/api/configs/${encodeURIComponent(выбраннаяДляДействий)}/select`, {method:"POST"});
+      await выбратьКонфигурациюГрафа(выбраннаяДляДействий);
+    }catch(e){ document.getElementById("статусЗадачи").textContent = "ошибка: " + e.message; }
+  };
+  document.getElementById("удалитьКонфигурацию").onclick = async () => {
+    if(!confirm(`Удалить конфигурацию «${выбраннаяДляДействий}» и все её данные из SurrealDB?`)) return;
+    try{
+      await apiFetch(`/api/configs/${encodeURIComponent(выбраннаяДляДействий)}`, {method:"DELETE"});
+      if(текущийConfigID === выбраннаяДляДействий){
+        текущийConfigID = "";
+        localStorage.removeItem("graph1c-config");
+      }
+      выбраннаяДляДействий = "";
+      document.getElementById("панельДействий").style.display = "none";
+      await загрузитьСписокКонфигураций();
+      await старт();
+    }catch(e){ document.getElementById("статусЗадачи").textContent = "ошибка удаления: " + e.message; }
+  };
+  document.getElementById("графКонфигурация").onchange = (e) => выбратьКонфигурациюГрафа(e.target.value);
+}
+async function выбратьКонфигурациюГрафа(id){
+  текущийConfigID = id;
+  if(id) localStorage.setItem("graph1c-config", id); else localStorage.removeItem("graph1c-config");
+  await старт();
+}
 
 const S = {
   сводка:null,
@@ -2802,6 +3011,7 @@ async function открытьВид(тип){
 
 async function старт(){
   try{
+    await загрузитьСписокКонфигураций();
     S.сводка=await api("/api/summary");
     document.getElementById("сводка").textContent=`объектов ${S.сводка.objects} · рёбер ${S.сводка.edges} · без связей ${S.сводка.withoutLinks}`;
     const sel=document.getElementById("вид");
@@ -2816,6 +3026,7 @@ async function старт(){
     открытьОбзор();
   }catch(e){ document.getElementById("сводка").textContent="ошибка: "+e.message; }
 }
+инициализацияКонфигураций();
 старт();
 </script>
 </body>
