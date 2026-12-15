@@ -18,7 +18,9 @@ DBDATA ?= data/db
 all: build
 
 build:
-	go build -o $(BINARY) ./cmd/graph1c-runner
+	# windowsgui убирает чёрное окно консоли у трей-приложения: runner живёт
+	# в системном лотке, а его журнал нужен только при запуске из терминала.
+	go build -ldflags "-H=windowsgui" -o $(BINARY) ./cmd/graph1c-runner
 	go build -o $(STDIO) ./cmd/graph1c-mcp-stdio
 
 # Запуск сервиса: SurrealDB + web-панель + MCP HTTP endpoint (один бинарь, без режимов)

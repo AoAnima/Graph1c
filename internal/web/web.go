@@ -657,10 +657,12 @@ func (п *Панель) Обработчик() http.Handler {
 			strconv.Quote("ручки нет: "+r.URL.Path) + `}`))
 	})
 
-	// Страницы: / — трёхмерная, /flat.html — плоская canvas 2D,
+	// Страницы: / — операции, /flat.html — плоская canvas 2D,
 	// /flat_dom.html — плоская DOM 2D, /ops.html — операции над базой.
+	// Корень открывает операции: именно они нужны при запуске runner, а
+	// граф по-прежнему доступен по /flat_dom.html и /index.html.
 	for адрес, имя := range map[string]string{
-		"/":              "flat_dom.html",
+		"/":              "ops.html",
 		"/index.html":    "index.html",
 		"/flat.html":     "flat.html",
 		"/flat_dom.html": "flat_dom.html",

@@ -53,9 +53,33 @@
     --bar-b: #9fd0ff;
   }
   * { box-sizing: border-box; }
-  body { margin:0; font-family: Inter, Segoe UI, Arial, sans-serif; background: linear-gradient(180deg, var(--bg), var(--bg2)); color:var(--text); min-height:100vh; }
+  body { margin:0; padding-right:306px; font-family: Inter, Segoe UI, Arial, sans-serif; background: linear-gradient(180deg, var(--bg), var(--bg2)); color:var(--text); min-height:100vh; }
   a { color: var(--accent2); }
   .page { max-width: 1680px; margin: 0 auto; padding: 20px; }
+
+  /* Правый сайдбар конфигураций: операции остаются основной страницей,
+     а список баз 1С всегда под рукой и не перекрывает карточки. */
+  #конфигурации { position:fixed; top:0; right:0; bottom:0; width:306px; z-index:20; overflow:auto;
+    padding:16px 14px; background:var(--panel); border-left:1px solid var(--border); box-shadow:-8px 0 28px rgba(0,0,0,.18); }
+  #конфигурации h2 { margin:0; font-size:16px; }
+  #конфигурации .btn-row { margin-top:10px; }
+  #конфигурации button { width:100%; }
+  #списокКонфигураций { list-style:none; margin:12px 0 0; padding:0; display:flex; flex-direction:column; gap:6px; }
+  #списокКонфигураций li { border:1px solid var(--border); background:var(--panel2); border-radius:10px; padding:8px 10px; cursor:pointer; }
+  #списокКонфигураций li:hover { border-color:var(--accent2); }
+  #списокКонфигураций li.активная { border-color:var(--accent); box-shadow:var(--glow); }
+  #списокКонфигураций .имя { font-weight:700; display:block; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
+  #списокКонфигураций .деталь { font-size:11px; color:var(--muted); display:block; margin-top:2px; word-break:break-word; }
+  #списокКонфигураций .задача { font-size:11px; color:var(--accent2); display:block; margin-top:3px; word-break:break-word; }
+  #списокКонфигураций .задача.ошибка { color:var(--bad); }
+  #статусСборки { color:var(--muted); font-size:12px; line-height:1.45; margin-top:12px; white-space:pre-wrap; word-break:break-word; }
+  #формаКонфигурации { border:1px solid var(--border); background:var(--panel2); border-radius:12px; padding:12px; margin-bottom:12px; }
+  #формаКонфигурации[hidden] { display:none; }
+  #формаКонфигурации h3 { margin:0 0 4px; font-size:15px; }
+  @media (max-width: 900px) {
+    body { padding-right:0; }
+    #конфигурации { position:static; width:auto; border-left:0; border-top:1px solid var(--border); }
+  }
   .topbar { display:flex; justify-content:space-between; align-items:flex-start; gap:16px; margin-bottom:18px; }
   .title h1 { margin:0; font-size:30px; letter-spacing:.02em; }
   .title p { margin:6px 0 0; color:var(--muted); max-width:980px; line-height:1.45; }
@@ -190,7 +214,7 @@
         <button type="button" id="theme-light">Светлая</button>
         <button type="button" id="theme-dark" class="active">Тёмная</button>
       </div>
-      <a class="link-btn" href="/">К карте</a>
+      <a class="link-btn" href="/flat_dom.html">К карте</a>
     </div>
   </div>
 
@@ -276,6 +300,37 @@
         <span class="muted-note">Подключение/пути</span>
       </div>
 
+      <!-- Форма новой конфигурации. Открывается кнопкой в правом сайдбаре:
+           страница та же, очищаются именно поля настроек. -->
+      <fieldset id="формаКонфигурации" hidden>
+        <h3>Новая конфигурация</h3>
+        <div class="grid2">
+          <div>
+            <label for="новыйID">ID конфигурации (латиница, цифры, - и _)</label>
+            <input type="text" id="новыйID" placeholder="например: ut11" spellcheck="false">
+          </div>
+          <div>
+            <label for="новоеНазвание">Название базы</label>
+            <input type="text" id="новоеНазвание" placeholder="например: УТ 11 Мини" spellcheck="false">
+          </div>
+        </div>
+        <div class="grid2">
+          <div>
+            <label for="новыйNS">Имя пространства имён (пусто = ID)</label>
+            <input type="text" id="новыйNS" placeholder="например: ut11mini" spellcheck="false">
+          </div>
+          <div>
+            <label for="новаяБаза">Имя базы SurrealDB (пусто = graph1c)</label>
+            <input type="text" id="новаяБаза" placeholder="graph1c" spellcheck="false">
+          </div>
+        </div>
+        <label for="новыйDump">Каталог XML-выгрузки (если пусто — поле ниже)</label>
+        <input type="text" id="новыйDump" placeholder="C:\...\Конфигурация" spellcheck="false">
+        <div class="btn-row">
+          <button type="button" id="отменитьКонфигурацию">Отмена</button>
+        </div>
+      </fieldset>
+
       <label for="выгрузка">Каталог XML-выгрузки конфигурации</label>
       <input type="text" id="выгрузка" placeholder="C:\...\Конфигурация\1С_Конфигурация_..." spellcheck="false">
 
@@ -291,6 +346,7 @@
 
       <div class="btn-row">
         <button type="button" id="сохранить" class="primary">Сохранить настройки</button>
+        <button type="button" id="построитьГраф">Построить граф</button>
       </div>
       <div id="статусНастроек" class="okmsg"></div>
 
@@ -350,6 +406,19 @@
   </div>
 </div>
 
+<aside id="конфигурации" aria-label="Конфигурации 1С">
+  <div class="card-head">
+    <h2>Конфигурации 1С</h2>
+    <span class="muted-note" id="конфигурацииСтатус"></span>
+  </div>
+  <button type="button" id="добавитьКонфигурацию" class="primary">+ Добавить новую конфигурацию</button>
+  <ul id="списокКонфигураций"></ul>
+  <div id="статусСборки" class="muted-note"></div>
+  <div class="btn-row">
+    <a class="link-btn" href="/flat_dom.html">К карте графа</a>
+  </div>
+</aside>
+
 <!-- Модалка пояснения режима выгрузки -->
 <div class="модалка-обёртка" id="модалкаРежимВыгрузки" aria-hidden="true">
   <div class="модалка" role="dialog" aria-modal="true" aria-labelledby="заголовокМодалкиРежима">
@@ -383,11 +452,6 @@
 })();
 </script>
 
-  <div id="кнопкаОценитьВыгрузку"></div>
-  <div id="кнопкаСтатистикаБД"></div>
-  <div id="список"></div>
-</div>
-
 <script>
 "use strict";
 
@@ -400,6 +464,12 @@ let таймер = null;   // опрос идёт, пока операция н�
 let текущая = "";
 let последнийИсточникГлавы8 = "";
 let последнийСнимокОпераций = "";
+
+// Сайдбар конфигураций и форма создания: ?new=1 означает «открыть ту же
+// страницу с пустой формой», а не другую страницу.
+let режимНовой = new URLSearchParams(location.search).has("new");
+let активнаяКонфигурация = "";
+let таймерСборки = null;
 
 // сказать печатает одну строку состояния. Цвет зависит от смысла: успех,
 // отказ или предупреждение — иначе всё выглядит одинаково серым, а человек
@@ -414,7 +484,14 @@ async function запрос(адрес, опции) {
   const ответ = await fetch(адрес, опции);
   if (!ответ.ok) {
     const текст = await ответ.text().catch(() => "");
-    throw new Error(текст.slice(0, 300) || ответ.statusText);
+    let сообщение = текст.slice(0, 300) || ответ.statusText;
+    // Серверные ошибки приходят JSON-обёрткой {"error":"..."}. Показывать
+    // человеку скобки и кавычки бессмысленно — нужна сама причина.
+    try {
+      const разобранное = JSON.parse(текст);
+      if (разобранное && разобранное.error) сообщение = String(разобранное.error);
+    } catch (ошибка) { /* был обычный текстовый ответ */ }
+    throw new Error(сообщение);
   }
   return ответ.json();
 }
@@ -575,18 +652,20 @@ async function обновитьСписок() {
     }
     рисоватьСостояние(данные);
     текущая = данные.running;
-    if (данные.cfgKnown && !document.getElementById("выгрузка").value) {
+    // В режиме новой конфигурации форма должна оставаться пустой: автоподстановки
+    // прошлых путей мешают начать с чистого листа.
+    if (!режимНовой && данные.cfgKnown && !document.getElementById("выгрузка").value) {
       document.getElementById("выгрузка").value = данные.cfgKnown;
     }
-    if (данные.hbk && !document.getElementById("платформа").value) {
+    if (!режимНовой && данные.hbk && !document.getElementById("платформа").value) {
       document.getElementById("платформа").value = данные.hbk;
     }
-    if (данные.guideSource) {
+    if (!режимНовой && данные.guideSource) {
       последнийИсточникГлавы8 = данные.guideSource;
       const полеИсточника = document.getElementById("источникГлавы8");
       if (полеИсточника && !полеИсточника.value) полеИсточника.value = данные.guideSource;
     }
-    if (данные.onec) {
+    if (!режимНовой && данные.onec) {
       const карта = [
         ["c1_server", данные.onec.server],
         ["c1_ref", данные.onec.ref],
@@ -611,22 +690,33 @@ async function обновитьСписок() {
   }
 }
 
-function телоЗапросаОперации(имя) {
+function значение(id) {
+  const элемент = document.getElementById(id);
+  return элемент ? элемент.value.trim() : "";
+}
+
+// поляФормы — один источник для /api/ops/run, /api/settings и /api/configs/build.
+// Имена ключей совпадают с ожидаемыми сервером, чтобы форма не расходилась
+// между кнопками.
+function поляФормы() {
   return {
-    op: имя,
-    cfg: document.getElementById("выгрузка").value.trim(),
-    hbk: document.getElementById("платформа").value.trim(),
-    hbkAll: document.getElementById("обе").checked,
-    force: document.getElementById("сила").checked,
-    server: document.getElementById("c1_server").value.trim(),
-    ref: document.getElementById("c1_ref").value.trim(),
-    user1c: document.getElementById("c1_user").value.trim(),
-    password1c: document.getElementById("c1_password").value,
-    v8path: document.getElementById("c1_v8path").value.trim(),
-    dumpDir: document.getElementById("c1_dumpdir").value.trim(),
-    dumpMode: document.getElementById("c1_dumpmode").value,
-    updateMode: document.getElementById("c1_updatemode").value,
+    cfg: значение("выгрузка"),
+    hbk: значение("платформа"),
+    hbkAll: Boolean(document.getElementById("обе")?.checked),
+    force: Boolean(document.getElementById("сила")?.checked),
+    server: значение("c1_server"),
+    ref: значение("c1_ref"),
+    user1c: значение("c1_user"),
+    password1c: document.getElementById("c1_password")?.value || "",
+    v8path: значение("c1_v8path"),
+    dumpDir: значение("c1_dumpdir"),
+    dumpMode: значение("c1_dumpmode"),
+    updateMode: значение("c1_updatemode"),
   };
+}
+
+function телоЗапросаОперации(имя) {
+  return Object.assign({op: имя}, поляФормы());
 }
 
 async function запустить(имя, кнопка) {
@@ -930,6 +1020,216 @@ async function загрузитьИсторию() {
 document.getElementById('кнопкаСтатистикаБД')?.addEventListener('click', загрузитьСтатистикуБД);
 document.getElementById('кнопкаОценитьВыгрузку')?.addEventListener('click', оценитьВыгрузку);
 document.getElementById('кнопкаИстория')?.addEventListener('click', загрузитьИсторию);
+
+// -------------------------- конфигурации и сборка -------------------------
+
+function тексЗадачи(задача) {
+  if (!задача) return "";
+  const карта = {queued: "в очереди", running: "выполняется", done: "готово", failed: "ошибка", ok: "готово", error: "ошибка"};
+  const состояние = карта[задача.state || задача.status] || задача.state || задача.status || "";
+  const подробности = задача.error || задача.message || задача.stage || "";
+  return состояние + (подробности ? ": " + подробности : "");
+}
+
+function нарисоватьКонфигурации(данные) {
+  const ul = document.getElementById("списокКонфигураций");
+  const статусСписка = document.getElementById("конфигурацииСтатус");
+  const конфигурации = (данные && данные.configs) || [];
+  ul.innerHTML = "";
+  if (!конфигурации.length) {
+    const li = document.createElement("li");
+    li.className = "muted-note";
+    li.textContent = "Конфигураций пока нет. Добавьте новую.";
+    ul.appendChild(li);
+  }
+  for (const к of конфигурации) {
+    const li = document.createElement("li");
+    if (к.id === (данные && данные.active)) li.classList.add("активная");
+    {
+      const имя = document.createElement("span");
+      имя.className = "имя";
+      имя.textContent = к.title || к.id;
+      li.appendChild(имя);
+      const деталь = document.createElement("span");
+      деталь.className = "деталь";
+      деталь.textContent = [к.ns || к.id, к.db || "graph1c"].join(" / ");
+      li.appendChild(деталь);
+      if (к.objects) {
+        const числа = document.createElement("span");
+        числа.className = "деталь";
+        числа.textContent = "объектов: " + к.objects + ", связей: " + (к.edges || 0);
+        li.appendChild(числа);
+      }
+      if (к.task) {
+        const з = document.createElement("span");
+        з.className = "задача" + ((к.task.state === "failed" || к.task.state === "error") ? " ошибка" : "");
+        з.textContent = тексЗадачи(к.task);
+        li.appendChild(з);
+      }
+    }
+    li.addEventListener("click", () => выбратьКонфигурацию(к));
+    ul.appendChild(li);
+  }
+  if (статусСписка) статусСписка.textContent = конфигурации.length ? String(конфигурации.length) : "";
+}
+
+async function загрузитьСписокКонфигураций() {
+  try {
+    const данные = await запрос("/api/configs");
+    нарисоватьКонфигурации(данные);
+    return данные;
+  } catch (ошибка) {
+    const статусСписка = document.getElementById("конфигурацииСтатус");
+    if (статусСписка) статусСписка.textContent = "ошибка списка";
+    return null;
+  }
+}
+
+async function выбратьКонфигурацию(к) {
+  try {
+    await запрос("/api/configs/" + encodeURIComponent(к.id) + "/select", {method: "POST"});
+    активнаяКонфигурация = к.id;
+    режимНовой = false;
+    скрытьФормуНовой();
+    // После select панель работает с другим пространством: старые счётчики
+    // и прогресс больше не относятся к выбранной конфигурации.
+    загрузитьСписокКонфигураций();
+    загрузитьСтатистикуБД();
+    обновитьСписок();
+    const адрес = new URL(location.href);
+    адрес.searchParams.delete("new");
+    history.replaceState(null, "", адрес);
+    сказать("выбрана конфигурация: " + (к.title || к.id), "хорошо");
+  } catch (ошибка) {
+    сказать(ошибка.message, "плохо");
+  }
+}
+
+function показатьФормуНовой() {
+  режимНовой = true;
+  const форма = document.getElementById("формаКонфигурации");
+  форма.hidden = false;
+  // Кнопку можно нажать и на уже загруженной странице: тогда поля настроек
+  // успели заполниться из /api/ops. Новая конфигурация начинается с пустых.
+  ["новыйID", "новоеНазвание", "новыйNS", "новаяБаза", "новыйDump",
+   "выгрузка", "платформа", "c1_server", "c1_ref", "c1_user", "c1_password",
+   "c1_v8path", "c1_dumpdir", "источникГлавы8"].forEach(id => {
+    const поле = document.getElementById(id);
+    if (поле) поле.value = "";
+  });
+  ["обе", "сила"].forEach(id => {
+    const флаг = document.getElementById(id);
+    if (флаг) флаг.checked = false;
+  });
+  const адрес = new URL(location.href);
+  адрес.searchParams.set("new", "1");
+  history.replaceState(null, "", адрес);
+  document.getElementById("новыйID").focus();
+}
+
+function скрытьФормуНовой() {
+  document.getElementById("формаКонфигурации").hidden = true;
+  режимНовой = false;
+  const адрес = new URL(location.href);
+  адрес.searchParams.delete("new");
+  history.replaceState(null, "", адрес);
+}
+
+function идентификаторИзНазвания(текст) {
+  return String(текст || "").trim().replace(/[^a-zA-Z0-9_-]+/g, "_").replace(/^_+|_+$/g, "").toLowerCase() || "config";
+}
+
+async function сохранитьНастройки() {
+  const статус = document.getElementById("статусНастроек");
+  статус.className = "muted-note";
+  статус.textContent = "сохраняю...";
+  const поля = поляФормы();
+  const тело = {};
+  ["cfg", "hbk", "server", "ref", "user1c", "v8path", "dumpDir", "dumpMode", "updateMode"].forEach(key => {
+    тело[key] = поля[key];
+  });
+  try {
+    await запрос("/api/settings", {
+      method: "POST",
+      headers: {"Content-Type": "application/json"},
+      body: JSON.stringify(тело),
+    });
+    статус.className = "okmsg";
+    статус.textContent = "Настройки сохранены " + new Date().toLocaleTimeString();
+  } catch (ошибка) {
+    статус.className = "errmsg";
+    статус.textContent = "Ошибка: " + ошибка.message;
+  }
+}
+
+async function построитьГраф() {
+  const кнопка = document.getElementById("построитьГраф");
+  const статусНастроек = document.getElementById("статусНастроек");
+  const id = значение("новыйID") || идентификаторИзНазвания(значение("новоеНазвание"));
+  const название = значение("новоеНазвание") || id;
+  const dump = значение("новыйDump") || значение("выгрузка") || значение("c1_dumpdir");
+  const ns = значение("новыйNS") || id;
+  const db = значение("новаяБаза") || "graph1c";
+  const поля = поляФормы();
+  const тело = Object.assign({}, поля, {id, title: название, dump, ns, db});
+  кнопка.disabled = true;
+  статусНастроек.className = "muted-note";
+  статусНастроек.textContent = "ставлю задачу сборки...";
+  try {
+    const ответ = await запрос("/api/configs/build", {
+      method: "POST",
+      headers: {"Content-Type": "application/json"},
+      body: JSON.stringify(тело),
+    });
+    скрытьФормуНовой();
+    активнаяКонфигурация = id;
+    document.getElementById("статусСборки").textContent =
+      "Задача " + (ответ.task && ответ.task.id ? ответ.task.id : "") + " поставлена. Слежу за сборкой...";
+    if (ответ.task && ответ.task.id) следитьЗаСборкой(ответ.task.id);
+    загрузитьСписокКонфигураций();
+    сказать("граф ставится в очередь: " + название, "хорошо");
+  } catch (ошибка) {
+    статусНастроек.className = "errmsg";
+    статусНастроек.textContent = "Ошибка: " + ошибка.message;
+    сказать(ошибка.message, "плохо");
+  } finally {
+    кнопка.disabled = false;
+  }
+}
+
+function следитьЗаСборкой(id) {
+  if (таймерСборки) clearTimeout(таймерСборки);
+  const статусСборки = document.getElementById("статусСборки");
+  const тик = async () => {
+    try {
+      const задача = await запрос("/api/tasks/" + encodeURIComponent(id));
+      const состояние = задача.state || задача.status || "";
+      const текст = тексЗадачи(задача);
+      const журналСборки = Array.isArray(задача.log) ? задача.log : [];
+      const хвост = журналСборки.slice(-3).join("\n");
+      статусСборки.textContent = текст + (хвост ? "\n" + хвост : "");
+      загрузитьСписокКонфигураций();
+      if (состояние === "queued" || состояние === "running") {
+        таймерСборки = setTimeout(тик, 1200);
+        return;
+      }
+      сказать("сборка " + id + ": " + текст, состояние === "failed" || состояние === "error" ? "плохо" : "хорошо");
+      загрузитьСтатистикуБД();
+      таймерСборки = null;
+    } catch (ошибка) {
+      статусСборки.textContent = "Ошибка опроса задачи: " + ошибка.message;
+      таймерСборки = null;
+    }
+  };
+  тик();
+}
+
+document.getElementById("добавитьКонфигурацию").addEventListener("click", показатьФормуНовой);
+document.getElementById("отменитьКонфигурацию").addEventListener("click", скрытьФормуНовой);
+document.getElementById("сохранить").addEventListener("click", сохранитьНастройки);
+document.getElementById("построитьГраф").addEventListener("click", построитьГраф);
+загрузитьСписокКонфигураций();
+if (режимНовой) показатьФормуНовой();
 
 </script>
 

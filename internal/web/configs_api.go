@@ -30,7 +30,6 @@ func (п *Панель) применитьКонфигурациюЗапроса
 	}
 	п.активнаяКонфигурация = id
 	п.к = к.Хранилище
-	п.каталог = к.ПутьКонфигурации
 	if v := к.Граф.Load(); v != nil {
 		п.граф.Store(v)
 	} else {
@@ -70,6 +69,77 @@ func (п *Панель) сохранитьКонтекстКонфигураци
 }
 
 func (п *Панель) зарегистрироватьAPIКонфигураций(mux *http.ServeMux) {
+	// «Построить граф»: записать конфигурацию в реестр, подготовить новое
+	// пространство имён, накатить схему и поставить в очередь загрузку.
+	mux.HandleFunc("/api/configs/build", func(w http.ResponseWriter, r *http.Request) {
+		if r.Method != http.MethodPost {
+			http.Error(w, "нужен POST", http.StatusMethodNotAllowed)
+			return
+		}
+		if п.менеджерКонфигураций == nil {
+			http.Error(w, "менеджер конфигураций не настроен", http.StatusServiceUnavailable)
+			return
+		}
+		var тело struct {
+			ID      string `json:"id"`
+			Title   string `json:"title"`
+			Dump    string `json:"dump"`
+			NS      string `json:"ns"`
+			DB      string `json:"db"`
+			Server  string `json:"server"`
+			Ref     string `json:"ref"`
+			User1C  string `json:"user1c"`
+			Password string `json:"password1c"`
+			V8Path  string `json:"v8path"`
+			DumpDir string `json:"dumpDir"`
+			DumpMode string `json:"dumpMode"`
+			UpdateMode string `json:"updateMode"`
+		}
+		if err := json.NewDecoder(r.Body).Decode(&тело); err != nil {
+			ошибка(w, fmt.Errorf("не удалось разобрать запрос: %w", err))
+			return
+		}
+		if strings.TrimSpace(тело.ID) == "" {
+			ошибка(w, fmt.Errorf("укажите ID конфигурации"))
+			return
+		}
+		конфигурация := configs.Нормализовать(configs.Конфигурация{
+			ID: тело.ID, Название: тело.Title, Пространство: тело.NS,
+			База: тело.DB, Выгрузка: тело.Dump,
+		})
+		if _, есть := п.менеджерКонфигураций.Получить(конфигурация.ID); есть {
+			var err error
+			конфигурация, err = п.менеджерКонфигураций.Изменить(конфигурация)
+			if err != nil {
+				ошибка(w, err)
+				return
+			}
+		} else {
+			var err error
+			конфигурация, err = п.менеджерКонфигураций.Добавить(конфигурация)
+			if err != nil {
+				ошибка(w, err)
+				return
+			}
+		}
+		задача, err := п.менеджерКонфигураций.ПоставитьСборку(конфигурация.ID, ПараметрыСборки{
+			Дамп:             тело.Dump,
+			Сервер1С:         тело.Server,
+			База1С:           тело.Ref,
+			Пользователь1С:   тело.User1C,
+			Пароль1С:         тело.Password,
+			ПутьКПлатформе1С: тело.V8Path,
+			КаталогВыгрузки1С: тело.DumpDir,
+			РежимВыгрузки1С:  тело.DumpMode,
+			РежимОбновления1С: тело.UpdateMode,
+		})
+		if err != nil {
+			ошибка(w, err)
+			return
+		}
+		отдать(w, map[string]any{"ok": true, "config": конфигурация, "task": задача})
+	})
+
 	mux.HandleFunc("/api/configs", func(w http.ResponseWriter, r *http.Request) {
 		switch r.Method {
 		case http.MethodGet:
