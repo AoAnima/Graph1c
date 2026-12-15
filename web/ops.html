@@ -425,6 +425,23 @@
   </div>
 </div>
 
+<!-- Подтверждение удаления: обычная форма вместо prompt(), который не работает во встроенном браузере -->
+<div class="модалка-обёртка" id="модалкаУдаления" aria-hidden="true">
+  <div class="модалка" role="dialog" aria-modal="true" aria-labelledby="заголовокМодалкиУдаления">
+    <div class="card-head">
+      <h3 id="заголовокМодалкиУдаления">Удалить конфигурацию</h3>
+      <button type="button" id="отменитьУдаление">Отмена</button>
+    </div>
+    <p id="текстПодтвержденияУдаления"></p>
+    <label for="полеПодтвержденияУдаления">Для подтверждения введите ID конфигурации</label>
+    <input type="text" id="полеПодтвержденияУдаления" placeholder="ID конфигурации" spellcheck="false" autocomplete="off">
+    <div id="ошибкаПодтвержденияУдаления" class="error"></div>
+    <div class="btn-row">
+      <button type="button" id="подтвердитьУдаление" class="опасно">Удалить безвозвратно</button>
+    </div>
+  </div>
+</div>
+
 <aside id="конфигурации" aria-label="Конфигурации 1С">
   <div class="card-head">
     <h2>Конфигурации 1С</h2>
@@ -794,8 +811,28 @@ document.getElementById("закрытьМодалкуРежима").addEventList
 document.getElementById("модалкаРежимВыгрузки").addEventListener("click", (событие) => {
   if (событие.target.id === "модалкаРежимВыгрузки") закрытьМодалкуРежимаВыгрузки();
 });
+document.getElementById("отменитьУдаление").addEventListener("click", закрытьМодалкуУдаления);
+document.getElementById("модалкаУдаления").addEventListener("click", (событие) => {
+  if (событие.target.id === "модалкаУдаления") закрытьМодалкуУдаления();
+});
+document.getElementById("подтвердитьУдаление").addEventListener("click", () => {
+  const к = конфигурацияКУдалению;
+  const введённый = document.getElementById("полеПодтвержденияУдаления").value.trim();
+  if (!к || введённый !== к.id) {
+    document.getElementById("ошибкаПодтвержденияУдаления").textContent =
+      "ID не совпал. Удаление отменено.";
+    return;
+  }
+  выполнитьУдалениеКонфигурации();
+});
+document.getElementById("полеПодтвержденияУдаления").addEventListener("keydown", (событие) => {
+  if (событие.key === "Enter") document.getElementById("подтвердитьУдаление").click();
+});
 document.addEventListener("keydown", (событие) => {
-  if (событие.key === "Escape") закрытьМодалкуРежимаВыгрузки();
+  if (событие.key === "Escape") {
+    закрытьМодалкуРежимаВыгрузки();
+    закрытьМодалкуУдаления();
+  }
 });
 
 async function запуститьСинхронизацию1С() {
@@ -1127,27 +1164,33 @@ function обновитьКнопкуУдаления() {
   }
 }
 
-async function удалитьВыбраннуюКонфигурацию() {
-  const к = выбраннаяКонфигурация;
-  if (!к) {
-    сказать("Сначала выберите конфигурацию в сайдбаре.", "плохо");
-    return;
-  }
+let конфигурацияКУдалению = null;
+
+function открытьМодалкуУдаления(к) {
+  конфигурацияКУдалению = к;
+  const текст = document.getElementById("текстПодтвержденияУдаления");
+  const поле = document.getElementById("полеПодтвержденияУдаления");
+  const ошибка = document.getElementById("ошибкаПодтвержденияУдаления");
+  текст.textContent = "Безвозвратно удалить конфигурацию «" + (к.title || к.id) +
+    "» (ID: " + к.id + "), пространство «" + (к.ns || к.id) +
+    "» и базу «" + (к.db || "graph1c") + "» со всеми данными графа.";
+  поле.value = "";
+  ошибка.textContent = "";
+  document.getElementById("модалкаУдаления").classList.add("показана");
+  поле.focus();
+}
+
+function закрытьМодалкуУдаления() {
+  конфигурацияКУдалению = null;
+  document.getElementById("модалкаУдаления").classList.remove("показана");
+}
+
+async function выполнитьУдалениеКонфигурации() {
+  const к = конфигурацияКУдалению;
+  if (!к) return;
   const подсказка = document.getElementById("подсказкаУдаления");
-  const подтверждение = prompt(
-    "Безвозвратно удалить конфигурацию и все её данные?\n" +
-    "Конфигурация: " + (к.title || к.id) + "\n" +
-    "Пространство: " + (к.ns || к.id) + "\n" +
-    "База: " + (к.db || "graph1c") + "\n\n" +
-    "Для подтверждения введите ID: " + к.id,
-    ""
-  );
-  if (подтверждение === null) return;
-  if (подтверждение.trim() !== к.id) {
-    сказать("Удаление отменено: введённый ID не совпал.", "плохо");
-    return;
-  }
   const кнопка = document.getElementById("удалитьБазу");
+  закрытьМодалкуУдаления();
   кнопка.disabled = true;
   if (подсказка) подсказка.textContent = "Удаляю «" + (к.title || к.id) + "»...";
   try {
@@ -1175,6 +1218,15 @@ async function удалитьВыбраннуюКонфигурацию() {
     кнопка.disabled = false;
     обновитьКнопкуУдаления();
   }
+}
+
+function удалитьВыбраннуюКонфигурацию() {
+  const к = выбраннаяКонфигурация;
+  if (!к) {
+    сказать("Сначала выберите конфигурацию в сайдбаре.", "плохо");
+    return;
+  }
+  открытьМодалкуУдаления(к);
 }
 
 async function выбратьКонфигурацию(к) {
