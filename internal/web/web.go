@@ -453,6 +453,7 @@ func (п *Панель) Обработчик() http.Handler {
 	// раздел операций — то, за чем панель открывают чаще всего.
 	п.ручкиОпераций(м)
 	п.ручкиСтатистики(м)
+	п.ручкиРолей(м)
 	п.ручкаИмпортаИсточникаГлавы(м)
 
 	// Управление конфигурациями: список, добавление, загрузка, обновление,
@@ -658,7 +659,8 @@ func (п *Панель) Обработчик() http.Handler {
 	})
 
 	// Страницы: / — операции, /flat.html — плоская canvas 2D,
-	// /flat_dom.html — плоская DOM 2D, /ops.html — операции над базой.
+	// /flat_dom.html — плоская DOM 2D, /roles.html — карта ролей и прав,
+	// /ops.html — операции над базой.
 	// Корень открывает операции: именно они нужны при запуске runner, а
 	// граф по-прежнему доступен по /flat_dom.html и /index.html.
 	for адрес, имя := range map[string]string{
@@ -666,6 +668,8 @@ func (п *Панель) Обработчик() http.Handler {
 		"/index.html":    "index.html",
 		"/flat.html":     "flat.html",
 		"/flat_dom.html": "flat_dom.html",
+		"/roles.html":    "roles.html",
+		"/roles":         "roles.html",
 		"/ops.html":      "ops.html",
 		"/ops":           "ops.html",
 	} {

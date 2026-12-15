@@ -1,0 +1,1528 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Карта ролей конфигурации 1С — graph1c</title>
+<style>
+  :root{
+    --фон:#0f1116; --панель:#171b23; --рамка:#2a3140; --текст:#dfe6f0;
+    --тусклый:#8794a8; --акцент:#4da3ff; --зелёный:#3fb98c; --красный:#e06a5a;
+    --жёлтый:#e0a54a; --фиолет:#9a7ae8; --узел:#222a39;
+  }
+  *{box-sizing:border-box;-webkit-font-smoothing:antialiased;-moz-osx-font-smoothing:grayscale}
+  html,body{margin:0;height:100%;overflow:hidden;background:var(--фон);color:var(--текст);font:13px/1.5 "Segoe UI",system-ui,sans-serif}
+  button{font:inherit}
+
+  /* --- сайдбар конфигураций (как на карте объектов) --- */
+  #сайдбар{position:fixed;left:0;top:0;bottom:0;width:252px;z-index:8;background:#131720;border-right:1px solid var(--рамка);
+    padding:12px 10px;display:flex;flex-direction:column;gap:10px;overflow:auto}
+  #сайдбар h2{font-size:13px;margin:0;font-weight:600}
+  #сайдбар .подзаголовок{margin-top:0}
+  #сайдбар .кнопка{width:100%;text-align:left}
+  #списокКонфигураций{list-style:none;margin:0;padding:0;display:flex;flex-direction:column;gap:3px}
+  #списокКонфигураций li{border:1px solid transparent;border-radius:5px;padding:5px 7px;cursor:pointer;background:#1b212c}
+  #списокКонфигураций li:hover{border-color:var(--рамка);background:#232c3a}
+  #списокКонфигураций li.активная{border-color:var(--акцент)}
+  #списокКонфигураций .имя{font-weight:600;display:block;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+  #списокКонфигураций .деталь{font-size:10.5px;color:var(--тусклый)}
+  #формаКонфигурации,#панельДействий{display:none;flex-direction:column;gap:7px;border-top:1px solid var(--рамка);padding-top:9px}
+  #панельДействий .строка>.кнопка{text-align:center}
+  #статусЗадачи{font-size:11px;color:var(--тусклый);min-height:16px;word-break:break-word}
+
+  .подзаголовок{font-size:11px;color:var(--тусклый);margin:2px 0 0}
+  input[type=text],select{width:100%;background:#0d1015;color:var(--текст);border:1px solid var(--рамка);border-radius:5px;padding:6px 8px;font:inherit}
+  input[type=text]:focus,select:focus{outline:none;border-color:var(--акцент)}
+  label{font-size:11px;color:var(--тусклый);display:block;margin-bottom:3px}
+  .строка{display:flex;gap:8px;align-items:center}
+  .строка>*{flex:1}
+  .кнопка{background:#263041;border:1px solid var(--рамка);color:var(--текст);border-radius:5px;padding:6px 10px;cursor:pointer;font:inherit;text-decoration:none;display:inline-block;white-space:nowrap}
+  .кнопка:hover:not(:disabled){background:#31405a}
+  .кнопка:disabled{opacity:.45;cursor:default}
+  .кнопка.мини{padding:3px 8px;font-size:11px}
+  .кнопка.красная{background:rgba(224,106,90,.16);border-color:rgba(224,106,90,.55);color:#f09686}
+  .кнопка.красная:hover:not(:disabled){background:rgba(224,106,90,.3)}
+  .кнопка.опасно{background:#5b2020;border-color:#8f3434;color:#ffd5d0}
+  .кнопка.опасно:hover:not(:disabled){background:#7a2727}
+  .модалка-обёртка{position:fixed;inset:0;background:rgba(5,7,11,.68);display:none;align-items:center;justify-content:center;padding:20px;z-index:50}
+  .модалка-обёртка.показана{display:flex}
+  .модалка{width:100%;max-width:500px;background:var(--панель);border:1px solid var(--рамка);border-radius:10px;padding:16px;box-shadow:0 18px 48px rgba(0,0,0,.55);display:flex;flex-direction:column;gap:10px}
+  .модалка h3{margin:0;font-size:15px}
+  .модалка p{margin:0;color:var(--тусклый);font-size:12px;line-height:1.5}
+  .пусто{color:var(--тусклый);font-style:italic}
+  .ошибка{color:var(--красный)}
+
+  /* --- основная область --- */
+  #основной{margin-left:252px;height:100vh;padding:12px 16px 14px;display:flex;flex-direction:column;gap:10px;min-width:0}
+  .шапка{display:flex;justify-content:space-between;align-items:flex-start;gap:14px;flex:0 0 auto}
+  .шапка h1{font-size:18px;margin:0;font-weight:600}
+  .навигация{display:flex;gap:6px;flex-wrap:wrap;justify-content:flex-end}
+  .навигация .кнопка{font-size:12px}
+
+  .итоги{display:grid;grid-template-columns:repeat(6,minmax(0,1fr));gap:8px;flex:0 0 auto}
+  .итог-карточка{background:var(--панель);border:1px solid var(--рамка);border-radius:7px;padding:6px 10px;display:flex;flex-direction:column;gap:1px;min-width:0}
+  .итог-з{font-size:10.5px;text-transform:uppercase;letter-spacing:.04em;color:var(--тусклый);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+  .итог-ч{font-size:19px;font-weight:700;line-height:1.25}
+
+  .панель{background:var(--панель);border:1px solid var(--рамка);border-radius:8px}
+  .фильтры{display:flex;gap:10px;align-items:flex-end;padding:8px 10px;flex:0 0 auto;flex-wrap:wrap}
+  .ф-поле{flex:1 1 150px;min-width:130px}
+  .ф-поле.широкое{flex:2 1 230px}
+  .фильтры .кнопка{flex:0 0 auto}
+
+  .макет{flex:1 1 auto;min-height:0;display:grid;grid-template-columns:224px minmax(0,1fr) 338px;gap:10px}
+  .макет>.панель{min-height:0;overflow:hidden;display:flex;flex-direction:column}
+  .заголовок-секции{font-size:11px;text-transform:uppercase;letter-spacing:.06em;color:var(--тусклый);padding:8px 10px 4px;flex:0 0 auto}
+
+  /* список ролей */
+  .панель-ролей{padding:0}
+  .панель-ролей input{margin:0 8px 6px;width:calc(100% - 16px);flex:0 0 auto}
+  #списокРолей{list-style:none;margin:0;padding:0 6px 8px;overflow:auto;flex:1 1 auto}
+  #списокРолей li{padding:5px 7px;border-radius:5px;cursor:pointer;border:1px solid transparent;margin-bottom:3px;background:#1b212c}
+  #списокРолей li:hover{background:#232c3a;border-color:var(--рамка)}
+  #списокРолей li.активная{background:#22304a;border-color:var(--акцент)}
+  #списокРолей .р-имя{font-weight:600;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+  #списокРолей .р-син{font-size:10.5px;color:var(--тусклый);overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+  #списокРолей .р-бейджи{display:flex;gap:4px;flex-wrap:wrap;margin-top:3px}
+  #списокРолей .пусто-пункт{cursor:default;background:transparent}
+  .бейдж{display:inline-flex;align-items:center;gap:3px;padding:1px 6px;border-radius:999px;font-size:10.5px;line-height:1.5;white-space:nowrap;border:1px solid transparent}
+  .б-сер{background:#202938;border-color:#323d50;color:#aab6c8}
+  .б-зел{background:rgba(63,185,140,.14);border-color:rgba(63,185,140,.45);color:#6fe0b2}
+  .б-красн{background:rgba(224,106,90,.14);border-color:rgba(224,106,90,.45);color:#f09686}
+  .б-жёлт{background:rgba(224,165,74,.14);border-color:rgba(224,165,74,.45);color:#f1c37c}
+  .б-фиол{background:rgba(154,122,232,.16);border-color:rgba(154,122,232,.45);color:#c2aef5}
+
+  /* рабочая область */
+  .рабочая{padding:0}
+  .вкладки-строка{display:flex;justify-content:space-between;align-items:center;gap:10px;padding:6px 10px;border-bottom:1px solid var(--рамка);flex:0 0 auto;flex-wrap:wrap}
+  .вкладки{display:flex;gap:4px}
+  .вкладка{background:#1b212c;border:1px solid var(--рамка);color:var(--тусклый);border-radius:5px;padding:4px 10px;cursor:pointer;font-size:12px}
+  .вкладка:hover{color:var(--текст)}
+  .вкладка.активна{background:#26374f;border-color:var(--акцент);color:#fff;font-weight:600}
+  #инфоМапы{overflow:hidden;text-overflow:ellipsis;white-space:nowrap;max-width:65%}
+
+  .вид-карта{position:relative;flex:1 1 auto;min-height:0;display:flex}
+  #сцена{position:relative;flex:1 1 auto;min-width:0;min-height:0;overflow:hidden;touch-action:none;cursor:grab;
+    background-color:#0f1116;background-image:radial-gradient(circle,rgba(135,148,168,.18) 1px,transparent 1px);background-size:20px 20px}
+  #сцена.тащит{cursor:grabbing}
+  #мир{position:absolute;left:0;top:0;transform-origin:0 0;will-change:transform}
+  #мирSvg{position:absolute;left:0;top:0;overflow:visible;pointer-events:none}
+  #мирУзлы{position:absolute;left:0;top:0}
+  .ребро{fill:none;stroke-width:2;opacity:.78;vector-effect:non-scaling-stroke}
+  .ребро.р-разрешено{stroke:var(--зелёный)}
+  .ребро.р-запрещено{stroke:var(--красный)}
+  .ребро.р-смешанное{stroke:var(--фиолет)}
+  .ребро.р-только-rls{stroke:var(--жёлтый)}
+  .ребро.р-нейтр{stroke:rgba(135,148,168,.55)}
+  .ребро.р-rls{stroke-dasharray:6 4}
+
+  .узел{position:absolute;background:linear-gradient(180deg,#273142 0%,var(--узел) 100%);border:1px solid #3a455a;border-radius:7px;
+    border-left:4px solid #4da3ff;box-shadow:0 6px 18px rgba(0,0,0,.4);padding:6px 9px;display:flex;flex-direction:column;gap:3px;
+    overflow:hidden;cursor:pointer;user-select:none;-webkit-user-select:none}
+  .узел:hover{border-color:#8aa4c9;border-left-color:var(--акцент)}
+  .узел-главный{cursor:default;box-shadow:0 8px 24px rgba(0,0,0,.5)}
+  .узел-главный:hover{border-color:#3a455a;border-left-color:inherit}
+  .узел.у-роль{border-left-color:var(--акцент)}
+  .узел.у-объект{border-left-color:#5fb7ff}
+  .узел.у-зел{border-left-color:var(--зелёный)}
+  .узел.у-красн{border-left-color:var(--красный)}
+  .узел.у-фиол{border-left-color:var(--фиолет)}
+  .узел.у-жёлт{border-left-color:var(--жёлтый)}
+  .узел.у-сер{border-left-color:#6a7790}
+  .у-шапка{display:flex;align-items:center;gap:5px;font-size:10px;text-transform:uppercase;letter-spacing:.05em;color:var(--тусклый);font-weight:700;flex:0 0 auto}
+  .у-тип{color:#9ec5f5}
+  .у-имя{font-size:12.5px;font-weight:600;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;flex:0 0 auto}
+  .у-имя-главная{font-size:14px;font-weight:700;line-height:1.25;display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden}
+  .у-син{font-size:10.5px;color:var(--тусклый);white-space:nowrap;overflow:hidden;text-overflow:ellipsis;flex:0 0 auto}
+  .у-ключ{font-size:10px;color:#6f7f96;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;flex:0 0 auto}
+  .у-бейджи{display:flex;gap:4px;flex-wrap:wrap;margin-top:auto;flex:0 0 auto}
+
+  .карта-кнопки{position:absolute;right:10px;top:10px;display:flex;gap:5px;z-index:5}
+  .карта-кнопки .кнопка{padding:4px 8px;font-size:12px;background:rgba(23,27,35,.92)}
+  .легенда{position:absolute;left:10px;bottom:10px;z-index:5;display:flex;gap:4px 12px;flex-wrap:wrap;max-width:calc(100% - 20px);
+    background:rgba(19,23,32,.92);border:1px solid var(--рамка);border-radius:6px;padding:5px 8px;font-size:11px;color:var(--тусклый)}
+  .легенда span{display:inline-flex;align-items:center;gap:5px}
+  .л-точка{display:inline-block;width:9px;height:9px;border-radius:50%}
+  .л-зел{background:var(--зелёный)} .л-красн{background:var(--красный)} .л-фиол{background:var(--фиолет)} .л-жёлт{background:var(--жёлтый)}
+  .л-пунктир{display:inline-block;width:18px;height:0;border-top:2px dashed var(--тусклый)}
+
+  #обзорРолей{display:none;position:absolute;inset:0;overflow:auto;padding:10px;grid-template-columns:repeat(auto-fill,minmax(220px,1fr));gap:8px;align-content:start;cursor:default}
+  .обзор-карта{text-align:left;background:#202938;border:1px solid var(--рамка);border-left:3px solid var(--акцент);border-radius:6px;padding:7px 9px;color:var(--текст);cursor:pointer;display:flex;flex-direction:column;gap:3px;min-width:0}
+  .обзор-карта:hover{background:#283347;border-color:#5f7da6}
+  .обзор-карта .о-имя{font-weight:600;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+  .обзор-карта .о-син{font-size:10.5px;color:var(--тусклый);overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+  #пустоеСостояние{display:none;position:absolute;inset:0;align-items:center;justify-content:center;text-align:center;color:var(--тусклый);padding:20px;font-size:13px;z-index:4;pointer-events:none}
+
+  /* таблица */
+  .вид-таблица{display:none;flex-direction:column;flex:1 1 auto;min-height:0}
+  .таблица-обёртка{overflow:auto;flex:1 1 auto;min-height:0}
+  table{width:100%;border-collapse:collapse;font-size:12px}
+  th{position:sticky;top:0;background:#1c2330;color:var(--тусклый);text-align:left;font-weight:600;padding:6px 8px;border-bottom:1px solid var(--рамка);z-index:2;white-space:nowrap}
+  td{padding:6px 8px;border-top:1px solid #222b39;vertical-align:top}
+  tbody tr:hover{background:#1c2432}
+  .ссылка-роль,.ссылка-объект{color:#8cc4ff;text-decoration:none;word-break:break-word}
+  .ссылка-роль:hover,.ссылка-объект:hover{text-decoration:underline}
+  .я-бейджи{display:flex;flex-wrap:wrap;gap:3px}
+  .я-rls{font-size:11px;color:#d9b36f;word-break:break-word}
+  .rls-строка{margin-bottom:2px}
+  .пусто-ячейка{text-align:center;padding:25px;color:var(--тусклый)}
+  .таблица-низ{display:flex;align-items:center;justify-content:space-between;gap:10px;padding:6px 10px;border-top:1px solid var(--рамка);flex:0 0 auto;font-size:11px;color:var(--тусклый)}
+
+  /* детали */
+  .панель-деталей{padding:0}
+  #содержимоеДеталей{overflow:auto;flex:1 1 auto;padding:0 10px 12px;font-size:12px}
+  .д-шапка{border-bottom:1px solid var(--рамка);padding-bottom:8px;margin-bottom:8px}
+  .д-метка{font-size:10px;text-transform:uppercase;letter-spacing:.06em;color:var(--тусклый);font-weight:700}
+  .д-имя{font-size:15px;font-weight:700;line-height:1.3;word-break:break-word;margin-top:2px}
+  .д-син{color:var(--тусклый);font-size:11.5px;margin-top:2px;word-break:break-word}
+  .д-ключ{color:#70819a;font-size:10.5px;margin-top:3px;word-break:break-word}
+  .д-статы{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:5px;margin-bottom:8px}
+  .д-стат{background:#1c2330;border:1px solid var(--рамка);border-radius:5px;padding:4px 6px;display:flex;flex-direction:column;align-items:center;text-align:center}
+  .д-стат b{font-size:15px}
+  .д-стат span{font-size:10px;color:var(--тусклый)}
+  .д-стат.з-зел b{color:#6fe0b2}.д-стат.з-красн b{color:#f09686}.д-стат.з-жёлт b{color:#f1c37c}
+  .д-секция{margin-top:11px}
+  .д-секция h3{font-size:11px;text-transform:uppercase;letter-spacing:.05em;color:var(--тусклый);margin:0 0 5px;border-bottom:1px solid var(--рамка);padding-bottom:3px;display:flex;justify-content:space-between;gap:6px;align-items:baseline}
+  .д-секция h3 span{font-size:10px;font-weight:400;text-transform:none;letter-spacing:0}
+  .д-бейджи{display:flex;flex-wrap:wrap;gap:4px}
+  .д-примечание{font-size:10.5px;color:var(--тусклый);margin:3px 0 5px}
+  .rls-правило{background:#1b2230;border:1px solid #2c3748;border-left:3px solid var(--жёлтый);border-radius:5px;padding:5px 7px;margin-bottom:5px}
+  .rls-текст{font-size:11px;line-height:1.4;word-break:break-word;color:#ead3a8}
+  .rls-под{font-size:10px;color:var(--тусклый);margin-top:2px;word-break:break-word}
+  .д-роль{background:#1b2230;border:1px solid #2c3748;border-left:3px solid #6a7790;border-radius:5px;margin-bottom:5px}
+  .д-роль.у-зел{border-left-color:var(--зелёный)} .д-роль.у-красн{border-left-color:var(--красный)}
+  .д-роль.у-фиол{border-left-color:var(--фиолет)} .д-роль.у-жёлт{border-left-color:var(--жёлтый)}
+  .д-роль summary{cursor:pointer;padding:5px 7px;display:flex;align-items:center;justify-content:space-between;gap:6px;list-style:none}
+  .д-роль summary::-webkit-details-marker{display:none}
+  .д-роль summary::before{content:"▸";color:var(--тусклый);font-size:10px;flex:none}
+  .д-роль[open] summary::before{content:"▾"}
+  .д-роль-имя{font-weight:600;word-break:break-word;flex:1 1 auto}
+  .д-роль-бейджи{display:flex;gap:3px;flex-wrap:wrap;justify-content:flex-end;flex:none}
+  .д-роль-тело{padding:0 8px 7px 20px;display:flex;flex-direction:column;gap:6px}
+  .д-строка{display:flex;flex-direction:column;gap:2px}
+  .д-к{font-size:10.5px;color:var(--тусклый);text-transform:uppercase;letter-spacing:.04em}
+  .д-права-список{display:flex;flex-wrap:wrap;gap:3px}
+
+  @media (max-width:1280px){
+    .макет{grid-template-columns:200px minmax(0,1fr) 300px}
+    .итоги{grid-template-columns:repeat(3,minmax(0,1fr))}
+  }
+</style>
+</head>
+<body>
+<aside id="сайдбар">
+  <h2>Конфигурации 1С</h2>
+  <button class="кнопка" id="добавитьКонфигурацию">+ Добавить новую конфигурацию</button>
+
+  <div>
+    <label for="графКонфигурация">Конфигурация графа</label>
+    <select id="графКонфигурация"><option value="">— не выбрана —</option></select>
+  </div>
+
+  <div id="формаКонфигурации">
+    <div>
+      <label for="новыйID">ID (латиница, цифры, - и _)</label>
+      <input type="text" id="новыйID" placeholder="например: ut11">
+    </div>
+    <div>
+      <label for="новоеНазвание">Название</label>
+      <input type="text" id="новоеНазвание" placeholder="например: УТ 11 Мини">
+    </div>
+    <div>
+      <label for="новыйDump">Каталог XML-выгрузки</label>
+      <input type="text" id="новыйDump" placeholder="C:\...\Конфигурация">
+    </div>
+    <div>
+      <label for="новыйNS">Пространство имён (пусто = ID)</label>
+      <input type="text" id="новыйNS" placeholder="ut11">
+    </div>
+    <div class="строка">
+      <button class="кнопка" id="создатьКонфигурацию">создать и загрузить</button>
+      <button class="кнопка" id="отменитьКонфигурацию">отмена</button>
+    </div>
+  </div>
+
+  <ul id="списокКонфигураций"></ul>
+
+  <div id="панельДействий">
+    <strong id="имяДействий"></strong>
+    <div class="строка">
+      <button class="кнопка" id="загрузитьКонфигурацию">загрузить</button>
+      <button class="кнопка" id="обновитьКонфигурацию">обновить</button>
+    </div>
+    <div class="строка">
+      <button class="кнопка" id="выбратьКонфигурацию">сделать активной</button>
+      <button class="кнопка красная" id="удалитьКонфигурацию">удалить</button>
+    </div>
+    <div id="статусЗадачи"></div>
+  </div>
+</aside>
+
+<main id="основной">
+  <header class="шапка">
+    <div>
+      <h1>Карта ролей конфигурации 1С</h1>
+      <p class="подзаголовок">Кому что разрешено и запрещено, где действуют ограничения RLS. Нажмите роль слева или объект на карте.</p>
+      <p class="подзаголовок" id="меткаСборки">{{МЕТКА}}</p>
+      <script>
+        (function(){
+          const м = document.getElementById("меткаСборки");
+          if(!м) return;
+          const время = (м.textContent.match(/панель от (\S+ \S+)/) || [,"?"])[1];
+          if(document.title.indexOf("·") < 0) document.title = "Карта ролей · " + время;
+        })();
+      </script>
+    </div>
+    <nav class="навигация">
+      <a class="кнопка" href="/flat_dom.html" title="Граф объектов конфигурации">Карта объектов</a>
+      <a class="кнопка" href="/ops.html" title="Операции над базой">Операции</a>
+      <a class="кнопка" href="/index.html" title="3D-граф объектов">3D-граф</a>
+    </nav>
+  </header>
+
+  <section id="итоги" class="итоги"></section>
+
+  <section class="панель фильтры">
+    <div class="ф-поле широкое">
+      <label for="поискОбъекта">Поиск по объекту</label>
+      <input type="text" id="поискОбъекта" placeholder="например: ПеремещениеТоваров" autocomplete="off">
+    </div>
+    <div class="ф-поле">
+      <label for="фильтрПраво">Право</label>
+      <select id="фильтрПраво"><option value="">все права</option></select>
+    </div>
+    <div class="ф-поле">
+      <label for="фильтрУсловие">Условие</label>
+      <select id="фильтрУсловие">
+        <option value="">все записи</option>
+        <option value="allowed">есть разрешённые права</option>
+        <option value="denied">есть запреты</option>
+        <option value="rls">есть RLS</option>
+      </select>
+    </div>
+    <div class="ф-поле">
+      <label for="фильтрТип">Вид объекта</label>
+      <select id="фильтрТип"><option value="">все виды</option></select>
+    </div>
+    <button class="кнопка" id="сброситьФильтры">сбросить</button>
+  </section>
+
+  <div class="макет">
+    <aside class="панель панель-ролей">
+      <div class="заголовок-секции">Роли</div>
+      <input type="text" id="поискРоли" placeholder="найти роль..." autocomplete="off">
+      <ul id="списокРолей"></ul>
+    </aside>
+
+    <section class="панель рабочая">
+      <div class="вкладки-строка">
+        <div class="вкладки">
+          <button class="вкладка активна" id="вкладкаКарта">карта связей</button>
+          <button class="вкладка" id="вкладкаТаблица">таблица</button>
+        </div>
+        <div id="инфоМапы" class="подзаголовок"></div>
+      </div>
+
+      <div id="видКарта" class="вид-карта">
+        <div id="сцена">
+          <div id="мир" style="display:none">
+            <svg id="мирSvg" xmlns="http://www.w3.org/2000/svg"></svg>
+            <div id="мирУзлы"></div>
+          </div>
+          <div id="обзорРолей"></div>
+          <div id="пустоеСостояние"></div>
+          <div class="карта-кнопки">
+            <button class="кнопка" id="вписать" title="Показать всю карту целиком">вписать</button>
+            <button class="кнопка" id="масштабПлюс" title="Приблизить">+</button>
+            <button class="кнопка" id="масштабМинус" title="Отдалить">−</button>
+          </div>
+          <div class="легенда">
+            <span><i class="л-точка л-зел"></i>разрешено</span>
+            <span><i class="л-точка л-красн"></i>запрещено</span>
+            <span><i class="л-точка л-фиол"></i>разрешено и запрещено</span>
+            <span><i class="л-точка л-жёлт"></i>только RLS</span>
+            <span><i class="л-пунктир"></i>пунктир — есть RLS</span>
+          </div>
+        </div>
+      </div>
+
+      <div id="видТаблица" class="вид-таблица">
+        <div class="таблица-обёртка">
+          <table>
+            <thead>
+              <tr>
+                <th style="width:15%">Роль</th>
+                <th style="width:27%">Объект</th>
+                <th style="width:22%">Разрешено</th>
+                <th style="width:16%">Запрещено</th>
+                <th style="width:20%">RLS</th>
+              </tr>
+            </thead>
+            <tbody id="телаТаблицы"></tbody>
+          </table>
+        </div>
+        <div class="таблица-низ">
+          <button class="кнопка мини" id="стрНазад">← назад</button>
+          <span id="стрИнфо"></span>
+          <button class="кнопка мини" id="стрВперёд">вперёд →</button>
+        </div>
+      </div>
+    </section>
+
+    <aside class="панель панель-деталей">
+      <div class="заголовок-секции">Детали</div>
+      <div id="содержимоеДеталей"><p class="пусто">Выберите роль или объект.</p></div>
+    </aside>
+  </div>
+</main>
+
+<div class="модалка-обёртка" id="модалкаУдаления" aria-hidden="true">
+  <div class="модалка" role="dialog" aria-modal="true" aria-labelledby="заголовокМодалкиУдаления">
+    <h3 id="заголовокМодалкиУдаления">Удалить конфигурацию</h3>
+    <p id="текстПодтвержденияУдаления"></p>
+    <div>
+      <label for="полеПодтвержденияУдаления">Для подтверждения введите ID конфигурации</label>
+      <input type="text" id="полеПодтвержденияУдаления" placeholder="ID конфигурации" spellcheck="false" autocomplete="off">
+    </div>
+    <div id="ошибкаПодтвержденияУдаления" class="ошибка"></div>
+    <div class="строка">
+      <button class="кнопка" id="отменитьУдаление">отмена</button>
+      <button class="кнопка опасно" id="подтвердитьУдаление">Удалить безвозвратно</button>
+    </div>
+  </div>
+</div>
+
+<script>
+"use strict";
+
+/* Конфигурации: один runner, одно пространство имён на конфигурацию.
+   Выбор графа живёт в этом файле и добавляется во все /api-запросы, поэтому
+   серверным ручкам не нужно знать про config_id. */
+let текущийConfigID = localStorage.getItem("graph1c-config") || "";
+let выбраннаяДляДействий = "";
+let таймерЗадачи = null;
+const исходныйFetch = window.fetch.bind(window);
+window.fetch = function(вход, init){
+  if(typeof вход === "string" && вход.startsWith("/api/")){
+    const у = new URL(вход, location.origin);
+    if(текущийConfigID && !у.searchParams.has("config_id")) у.searchParams.set("config_id", текущийConfigID);
+    return исходныйFetch(у.pathname + у.search + у.hash, init);
+  }
+  return исходныйFetch(вход, init);
+};
+
+async function apiFetch(p, init){
+  const r = await fetch(p, init);
+  if(!r.ok){ let t=r.statusText; try{const j=await r.json(); if(j.error)t=j.error;}catch(_){} throw new Error(t); }
+  return r.json();
+}
+async function api(p){
+  const r = await fetch(p);
+  if(!r.ok){ let t=r.statusText; try{const j=await r.json(); if(j.error)t=j.error;}catch(_){} throw new Error(t); }
+  return r.json();
+}
+function esc(s){ return String(s ?? "").replace(/[&<>"]/g, c => ({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;"}[c])); }
+const escAttr = esc;
+
+function число(n){ return Number(n || 0).toLocaleString("ru-RU"); }
+
+function текстЗадачи(з){
+  if(!з) return "задач нет";
+  return `${з.config_id} · ${з.kind} · ${з.state}${з.stage ? " · " + з.stage : ""}${з.error ? " · " + з.error : ""}`;
+}
+async function обновитьСтатус(){
+  if(!выбраннаяДляДействий) return;
+  try{
+    const д = await apiFetch("/api/configs/" + encodeURIComponent(выбраннаяДляДействий) + "/status");
+    document.getElementById("статусЗадачи").textContent = текстЗадачи(д.task);
+    if(!д.task || д.task.state === "done" || д.task.state === "error"){
+      if(таймерЗадачи){ clearInterval(таймерЗадачи); таймерЗадачи = null; }
+      await загрузитьСписокКонфигураций();
+      if(выбраннаяДляДействий === текущийConfigID) await старт();
+    }
+  }catch(e){ document.getElementById("статусЗадачи").textContent = "ошибка статуса: " + e.message; }
+}
+function следитьЗаЗадачей(){
+  if(таймерЗадачи) clearInterval(таймерЗадачи);
+  таймерЗадачи = setInterval(обновитьСтатус, 1500);
+}
+async function загрузитьСписокКонфигураций(){
+  const д = await apiFetch("/api/configs");
+  const список = document.getElementById("списокКонфигураций");
+  const выбор = document.getElementById("графКонфигурация");
+  список.innerHTML = "";
+  выбор.innerHTML = '<option value="">— не выбрана —</option>';
+  const известные = new Set((д.configs || []).map(к => к.id));
+  for(const к of (д.configs || [])){
+    const li = document.createElement("li");
+    if(к.id === выбраннаяДляДействий) li.className = "активная";
+    li.innerHTML = `<span class="имя">${esc(к.title || к.id)}</span>` +
+      `<span class="деталь">${esc(к.id)} · ${esc(к.ns)} · ${к.objects || 0} объектов</span>`;
+    li.onclick = () => показатьПанельДействий(к.id, к.title || к.id);
+    список.appendChild(li);
+    const вариант = document.createElement("option");
+    вариант.value = к.id;
+    вариант.textContent = `${к.title || к.id} (${к.id})`;
+    выбор.appendChild(вариант);
+  }
+  if(текущийConfigID && !известные.has(текущийConfigID)){
+    текущийConfigID = "";
+    localStorage.removeItem("graph1c-config");
+  }
+  if(!текущийConfigID && д.active){
+    текущийConfigID = д.active;
+    localStorage.setItem("graph1c-config", текущийConfigID);
+  }
+  выбор.value = текущийConfigID;
+}
+function показатьПанельДействий(id, название){
+  выбраннаяДляДействий = id;
+  document.getElementById("имяДействий").textContent = название || id;
+  document.getElementById("панельДействий").style.display = "flex";
+  [...document.querySelectorAll("#списокКонфигураций li")].forEach((li) => {
+    li.classList.toggle("активная", (li.querySelector(".деталь")?.textContent || "").startsWith(id + " · "));
+  });
+  обновитьСтатус();
+}
+async function поставитьЗадачу(вид){
+  if(!выбраннаяДляДействий) return;
+  try{
+    await apiFetch(`/api/configs/${encodeURIComponent(выбраннаяДляДействий)}/${вид}`, {method:"POST"});
+    document.getElementById("статусЗадачи").textContent = "задача поставлена в очередь";
+    следитьЗаЗадачей();
+  }catch(e){ document.getElementById("статусЗадачи").textContent = "ошибка: " + e.message; }
+}
+async function создатьКонфигурацию(){
+  const id = document.getElementById("новыйID").value.trim();
+  const тело = {
+    id: id,
+    title: document.getElementById("новоеНазвание").value.trim(),
+    dump: document.getElementById("новыйDump").value.trim(),
+    ns: document.getElementById("новыйNS").value.trim()
+  };
+  try{
+    await apiFetch("/api/configs", {method:"POST", headers:{"Content-Type":"application/json"}, body:JSON.stringify(тело)});
+    document.getElementById("формаКонфигурации").style.display = "none";
+    выбраннаяДляДействий = id;
+    await загрузитьСписокКонфигураций();
+    показатьПанельДействий(id, тело.title || id);
+    await поставитьЗадачу("load");
+  }catch(e){ document.getElementById("статусЗадачи").textContent = "ошибка создания: " + e.message; }
+}
+async function выбратьКонфигурациюГрафа(id){
+  if(текущийConfigID !== id){
+    С.выбраннаяРоль = "";
+    С.выбранныйОбъект = "";
+    С.фильтры = {q:"", right:"", filter:"", type:""};
+    С.таблица = {items:[], total:0, offset:0};
+    document.getElementById("поискОбъекта").value = "";
+    document.getElementById("фильтрПраво").value = "";
+    document.getElementById("фильтрУсловие").value = "";
+    document.getElementById("фильтрТип").value = "";
+  }
+  текущийConfigID = id;
+  if(id) localStorage.setItem("graph1c-config", id); else localStorage.removeItem("graph1c-config");
+  await старт();
+}
+function инициализацияКонфигураций(){
+  document.getElementById("добавитьКонфигурацию").onclick = () => {
+    document.getElementById("формаКонфигурации").style.display = "flex";
+    document.getElementById("новыйID").focus();
+  };
+  document.getElementById("отменитьКонфигурацию").onclick = () => {
+    document.getElementById("формаКонфигурации").style.display = "none";
+  };
+  document.getElementById("создатьКонфигурацию").onclick = создатьКонфигурацию;
+  document.getElementById("загрузитьКонфигурацию").onclick = () => поставитьЗадачу("load");
+  document.getElementById("обновитьКонфигурацию").onclick = () => поставитьЗадачу("update");
+  document.getElementById("выбратьКонфигурацию").onclick = async () => {
+    try{
+      await apiFetch(`/api/configs/${encodeURIComponent(выбраннаяДляДействий)}/select`, {method:"POST"});
+      await выбратьКонфигурациюГрафа(выбраннаяДляДействий);
+    }catch(e){ document.getElementById("статусЗадачи").textContent = "ошибка: " + e.message; }
+  };
+  document.getElementById("удалитьКонфигурацию").onclick = () => открытьМодалкуУдаления();
+  document.getElementById("отменитьУдаление").onclick = () => закрытьМодалкуУдаления();
+  document.getElementById("подтвердитьУдаление").onclick = () => выполнитьУдалениеКонфигурации();
+  document.getElementById("полеПодтвержденияУдаления").addEventListener("keydown", (e) => {
+    if(e.key === "Enter"){ e.preventDefault(); выполнитьУдалениеКонфигурации(); }
+  });
+  document.getElementById("модалкаУдаления").addEventListener("click", (e) => {
+    if(e.target.id === "модалкаУдаления") закрытьМодалкуУдаления();
+  });
+  window.addEventListener("keydown", (e) => {
+    if(e.key === "Escape" && document.getElementById("модалкаУдаления").classList.contains("показана")) закрытьМодалкуУдаления();
+  });
+  document.getElementById("графКонфигурация").onchange = (e) => выбратьКонфигурациюГрафа(e.target.value);
+}
+function открытьМодалкуУдаления(){
+  if(!выбраннаяДляДействий) return;
+  const поле = document.getElementById("полеПодтвержденияУдаления");
+  document.getElementById("текстПодтвержденияУдаления").textContent =
+    `Безвозвратно удалить конфигурацию «${выбраннаяДляДействий}» и все её данные графа из SurrealDB?`;
+  поле.value = "";
+  document.getElementById("ошибкаПодтвержденияУдаления").textContent = "";
+  document.getElementById("модалкаУдаления").classList.add("показана");
+  поле.focus();
+}
+function закрытьМодалкуУдаления(){
+  document.getElementById("модалкаУдаления").classList.remove("показана");
+}
+async function выполнитьУдалениеКонфигурации(){
+  const id = выбраннаяДляДействий;
+  if(!id) return;
+  const поле = document.getElementById("полеПодтвержденияУдаления");
+  if(поле.value.trim() !== id){
+    document.getElementById("ошибкаПодтвержденияУдаления").textContent = "Введите ID конфигурации без ошибок: " + id;
+    поле.focus();
+    return;
+  }
+  закрытьМодалкуУдаления();
+  try{
+    await apiFetch(`/api/configs/${encodeURIComponent(id)}`, {method:"DELETE"});
+    if(текущийConfigID === id){
+      текущийConfigID = "";
+      localStorage.removeItem("graph1c-config");
+    }
+    выбраннаяДляДействий = "";
+    document.getElementById("панельДействий").style.display = "none";
+    await загрузитьСписокКонфигураций();
+    await старт();
+  }catch(e){ document.getElementById("статусЗадачи").textContent = "ошибка удаления: " + e.message; }
+}
+
+/* --- состояние страницы --- */
+const С = {
+  роли: [],
+  итоги: {roles:0, records:0, allowed:0, denied:0, rls:0, objects:0},
+  права: [],
+  типы: [],
+  выбраннаяРоль: "",
+  выбранныйОбъект: "",
+  деталиРоли: null,
+  данныеОбъекта: null,
+  карта: null,
+  таблица: {items: [], total: 0, offset: 0},
+  вкладка: "карта",
+  фильтры: {q: "", right: "", filter: "", type: ""},
+  поискРоли: "",
+  поколениеСтарта: 0,
+  поколениеРоли: 0,
+  поколениеКарты: 0,
+  поколениеТаблицы: 0,
+  поколениеОбъекта: 0,
+  активнаяКарта: null,
+  вид: {tx: 0, ty: 0, scale: 1, мирW: 0, мирH: 0}
+};
+const ЛИМИТ_КАРТЫ = 60;
+const ЛИМИТ_ТАБЛИЦЫ = 100;
+
+const ПРАВА_ПОДПИСИ = {
+  ActiveUsers: "Активные пользователи",
+  Administration: "Администрирование",
+  AnalyticsSystemClient: "Клиент аналитической системы",
+  Automation: "Автоматизация",
+  CollaborationSystemInfoBaseRegistration: "Регистрация в системе взаимодействия",
+  ConfigurationExtensionsAdministration: "Администрирование расширений",
+  DataAdministration: "Администрирование данных",
+  Delete: "Удаление",
+  Edit: "Редактирование",
+  EditDataHistoryVersionComment: "Правка комментария версии истории",
+  EventLog: "Журнал регистрации",
+  ExclusiveMode: "Монопольный режим",
+  Execute: "Выполнение",
+  ExternalConnection: "Внешнее соединение",
+  Get: "Получение",
+  InputByString: "Ввод по строке",
+  Insert: "Добавление",
+  InteractiveActivate: "Интерактивная активация",
+  InteractiveChangeOfPosted: "Интерактивное изменение проведённого",
+  InteractiveClearDeletionMark: "Интерактивное снятие пометки удаления",
+  InteractiveClearDeletionMarkPredefinedData: "Снятие пометки предопределённых",
+  InteractiveDelete: "Интерактивное удаление",
+  InteractiveDeleteMarked: "Интерактивное удаление помеченных",
+  InteractiveDeleteMarkedPredefinedData: "Удаление помеченных предопределённых",
+  InteractiveDeletePredefinedData: "Удаление предопределённых",
+  InteractiveExecute: "Интерактивное выполнение",
+  InteractiveInsert: "Интерактивное добавление",
+  InteractiveOpenExtDataProcessors: "Открытие внешних обработок",
+  InteractiveOpenExtReports: "Открытие внешних отчётов",
+  InteractivePosting: "Интерактивное проведение",
+  InteractivePostingRegular: "Интерактивное проведение (регламентное)",
+  InteractiveSetDeletionMark: "Интерактивная пометка удаления",
+  InteractiveSetDeletionMarkPredefinedData: "Пометка предопределённых",
+  InteractiveStart: "Интерактивный запуск",
+  InteractiveUndoPosting: "Интерактивная отмена проведения",
+  MainWindowModeEmbeddedWorkplace: "Встроенное рабочее место",
+  MainWindowModeFullscreenWorkplace: "Полноэкранное рабочее место",
+  MainWindowModeKiosk: "Киоск",
+  MainWindowModeNormal: "Обычное окно",
+  MainWindowModeWorkplace: "Рабочее место",
+  MobileClient: "Мобильный клиент",
+  Output: "Вывод",
+  Posting: "Проведение",
+  Read: "Чтение",
+  ReadDataHistory: "Чтение истории данных",
+  ReadDataHistoryOfMissingData: "Чтение истории отсутствующих данных",
+  SaveUserData: "Сохранение пользовательских данных",
+  Set: "Установка",
+  Start: "Запуск",
+  SwitchToDataHistoryVersion: "Переход к версии истории",
+  TechnicalSpecialistMode: "Режим технического специалиста",
+  ThickClient: "Толстый клиент",
+  ThinClient: "Тонкий клиент",
+  TotalsControl: "Контроль итогов",
+  UndoPosting: "Отмена проведения",
+  Update: "Изменение",
+  UpdateDataHistory: "Изменение истории данных",
+  UpdateDataHistoryOfMissingData: "Изменение истории отсутствующих данных",
+  UpdateDataHistorySettings: "Настройка истории данных",
+  UpdateDataHistoryVersionComment: "Изменение комментария версии",
+  Use: "Использование",
+  View: "Просмотр",
+  ViewDataHistory: "Просмотр истории данных",
+  WebClient: "Веб-клиент"
+};
+function короткоеИмяПрава(п){ return ПРАВА_ПОДПИСИ[п] || п; }
+function имяПраваДляСписка(п){
+  const рус = ПРАВА_ПОДПИСИ[п];
+  return рус ? `${рус} (${п})` : п;
+}
+function имяПраваДляПодсказки(п){
+  const рус = ПРАВА_ПОДПИСИ[п];
+  return рус ? `${рус} (${п})` : п;
+}
+
+function разделитьКлюч(ключ){
+  const т = String(ключ || "");
+  const и = т.indexOf(".");
+  if(и < 0) return {тип: "", имя: т};
+  return {тип: т.slice(0, и), имя: т.slice(и + 1)};
+}
+function классЗаписи(item){
+  const права = (item.rights || []).length > 0;
+  const запрет = (item.denied || []).length > 0;
+  const rls = (item.rls || []).length > 0;
+  if(права && запрет) return "смешанное";
+  if(запрет) return "запрещено";
+  if(права) return "разрешено";
+  if(rls) return "только-rls";
+  return "нейтр";
+}
+function классУзла(item){
+  switch(классЗаписи(item)){
+    case "смешанное": return "у-фиол";
+    case "запрещено": return "у-красн";
+    case "разрешено": return "у-зел";
+    case "только-rls": return "у-жёлт";
+    default: return "у-сер";
+  }
+}
+function классСвязи(item){
+  const по = классЗаписи(item);
+  let кл = "р-" + по;
+  if((item.rls || []).length > 0) кл += " р-rls";
+  return кл;
+}
+function бейджиЗаписи(item){
+  const права = item.rights || [], запреты = item.denied || [], rls = item.rls || [];
+  const ч = [];
+  if(права.length) ч.push(`<span class="бейдж б-зел" title="Разрешено: ${escAttr(права.join(", "))}">+${права.length}</span>`);
+  if(запреты.length) ч.push(`<span class="бейдж б-красн" title="Запрещено: ${escAttr(запреты.join(", "))}">−${запреты.length}</span>`);
+  if(rls.length) ч.push(`<span class="бейдж б-жёлт" title="RLS: ${escAttr(rls.join(" | "))}">RLS ${rls.length}</span>`);
+  if(!ч.length) ч.push(`<span class="бейдж б-сер">нет прав</span>`);
+  return ч.join("");
+}
+function статБейджи(стат){
+  const ч = [`<span class="бейдж б-сер" title="Всего записей">${стат.total || 0}</span>`];
+  if(стат.allowed) ч.push(`<span class="бейдж б-зел" title="Записей с разрешёнными правами">+${стат.allowed}</span>`);
+  if(стат.denied) ч.push(`<span class="бейдж б-красн" title="Записей с запретами">−${стат.denied}</span>`);
+  if(стат.rls) ч.push(`<span class="бейдж б-жёлт" title="Записей с RLS">RLS ${стат.rls}</span>`);
+  return ч.join("");
+}
+function бейджиРоли(р){
+  const ч = [`<span class="бейдж б-сер" title="Всего записей">${р.total || 0}</span>`];
+  if(р.allowed) ч.push(`<span class="бейдж б-зел" title="Записей с разрешёнными правами">+${р.allowed}</span>`);
+  if(р.denied) ч.push(`<span class="бейдж б-красн" title="Записей с запретами">−${р.denied}</span>`);
+  if(р.rls) ч.push(`<span class="бейдж б-жёлт" title="Записей с RLS">RLS ${р.rls}</span>`);
+  return ч.join("");
+}
+function подсказкаЗаписи(item){
+  const стр = [];
+  if((item.rights || []).length) стр.push("Разрешено: " + item.rights.join(", "));
+  if((item.denied || []).length) стр.push("Запрещено: " + item.denied.join(", "));
+  if((item.rls || []).length) стр.push("RLS: " + item.rls.join(" | "));
+  if(item.set_for_new) стр.push("Установлено для новых объектов");
+  return стр.join("\n") || "прав нет";
+}
+
+/* --- отрисовка сводки и фильтров --- */
+function заполнитьИтоги(){
+  const и = С.итоги || {};
+  const карточки = [
+    ["Роли", и.roles, "Ролей в конфигурации"],
+    ["Записи прав", и.records, "Связей роль ↔ объект"],
+    ["С правами", и.allowed, "Записей, где есть разрешённые права"],
+    ["С запретами", и.denied, "Записей, где есть запрещённые права"],
+    ["С RLS", и.rls, "Записей с ограничениями RLS"],
+    ["Объектов", и.objects, "Объектов, затронутых правами ролей"]
+  ];
+  document.getElementById("итоги").innerHTML = карточки.map(([з, ч, п]) =>
+    `<div class="итог-карточка" title="${escAttr(п)}"><div class="итог-з">${esc(з)}</div><div class="итог-ч">${число(ч)}</div></div>`
+  ).join("");
+}
+function заполнитьФильтры(){
+  const селПраво = document.getElementById("фильтрПраво");
+  const селТип = document.getElementById("фильтрТип");
+  const выбранноеПраво = С.фильтры.right;
+  const выбранныйТип = С.фильтры.type;
+  const права = (С.права || []).slice().sort((а, б) => имяПраваДляСписка(а).localeCompare(имяПраваДляСписка(б), "ru"));
+  селПраво.innerHTML = '<option value="">все права</option>' +
+    права.map(п => `<option value="${escAttr(п)}">${esc(имяПраваДляСписка(п))}</option>`).join("");
+  селПраво.value = права.includes(выбранноеПраво) ? выбранноеПраво : "";
+  const типы = (С.типы || []).slice().sort((а, б) => а.localeCompare(б, "ru"));
+  селТип.innerHTML = '<option value="">все виды</option>' +
+    типы.map(т => `<option value="${escAttr(т)}">${esc(т)}</option>`).join("");
+  селТип.value = типы.includes(выбранныйТип) ? выбранныйТип : "";
+  document.getElementById("фильтрУсловие").value = С.фильтры.filter || "";
+  document.getElementById("поискОбъекта").value = С.фильтры.q || "";
+}
+
+/* --- список ролей --- */
+function renderRolesList(){
+  const ul = document.getElementById("списокРолей");
+  const ф = С.поискРоли;
+  const роли = С.роли.filter(р =>
+    !ф || р.name.toLowerCase().includes(ф) || (р.syn || "").toLowerCase().includes(ф));
+  const все = С.итоги || {};
+  const всеБейджи = [
+    `<span class="бейдж б-сер" title="Всего записей">${все.records || 0}</span>`,
+    все.allowed ? `<span class="бейдж б-зел" title="Записей с разрешёнными правами">+${все.allowed}</span>` : "",
+    все.denied ? `<span class="бейдж б-красн" title="Записей с запретами">−${все.denied}</span>` : "",
+    все.rls ? `<span class="бейдж б-жёлт" title="Записей с RLS">RLS ${все.rls}</span>` : ""
+  ].join("");
+  let h = `<li data-role="" class="${С.выбраннаяРоль === "" ? "активная" : ""}" title="Все роли конфигурации">
+    <div class="р-имя">Все роли</div>
+    <div class="р-бейджи">${всеБейджи}</div>
+  </li>`;
+  for(const р of роли){
+    const син = р.syn ? `<div class="р-син" title="${escAttr(р.syn)}">${esc(р.syn)}</div>` : "";
+    h += `<li data-role="${escAttr(р.name)}" class="${р.name === С.выбраннаяРоль ? "активная" : ""}" title="${escAttr(р.key || р.name)}">
+      <div class="р-имя">${esc(р.name)}</div>
+      ${син}
+      <div class="р-бейджи">${бейджиРоли(р)}</div>
+    </li>`;
+  }
+  if(!роли.length) h += `<li class="пусто-пункт пусто">роли не найдены</li>`;
+  ul.innerHTML = h;
+}
+
+/* --- загрузка данных --- */
+function заполнитьКартуСлои(слой){
+  document.getElementById("мир").style.display = слой === "мир" ? "block" : "none";
+  document.getElementById("обзорРолей").style.display = слой === "обзор" ? "grid" : "none";
+  document.getElementById("пустоеСостояние").style.display = слой === "пусто" ? "flex" : "none";
+}
+function показатьОбзорРолей(){
+  С.активнаяКарта = "overview";
+  заполнитьКартуСлои("обзор");
+  const об = document.getElementById("обзорРолей");
+  if(!С.роли.length){
+    об.innerHTML = "";
+    document.getElementById("инфоМапы").textContent = "ролей нет";
+    return;
+  }
+  об.innerHTML = С.роли.map(р => `<button class="обзор-карта" data-role="${escAttr(р.name)}" title="${escAttr(р.syn || р.name)}">
+    <div class="о-имя">${esc(р.name)}</div>
+    ${р.syn ? `<div class="о-син">${esc(р.syn)}</div>` : ""}
+    <div class="р-бейджи">${бейджиРоли(р)}</div>
+  </button>`).join("");
+  document.getElementById("инфоМапы").textContent = `ролей: ${число(С.итоги.roles)} · выберите роль слева или на карточке`;
+}
+function renderDetailsEmpty(текст){
+  document.getElementById("содержимоеДеталей").innerHTML = `<p class="пусто">${esc(текст)}</p>`;
+}
+function показатьЗагрузку(текст){
+  if(С.вкладка === "карта") document.getElementById("инфоМапы").textContent = текст || "загрузка…";
+}
+
+function построитьЗапросКарты(offset, limit){
+  const п = new URLSearchParams();
+  if(С.выбраннаяРоль) п.set("role", С.выбраннаяРоль);
+  if(С.фильтры.q) п.set("q", С.фильтры.q);
+  if(С.фильтры.right) п.set("right", С.фильтры.right);
+  if(С.фильтры.filter) п.set("filter", С.фильтры.filter);
+  if(С.фильтры.type) п.set("type", С.фильтры.type);
+  п.set("limit", String(limit));
+  п.set("offset", String(offset));
+  return "/api/roles/map?" + п.toString();
+}
+
+async function старт(){
+  const поколение = ++С.поколениеСтарта;
+  try{
+    await загрузитьСписокКонфигураций();
+    const данные = await api("/api/roles");
+    if(поколение !== С.поколениеСтарта) return;
+    С.роли = (данные.roles || []).slice().sort((а, б) => а.name.localeCompare(б.name, "ru"));
+    С.итоги = данные.totals || {};
+    С.права = данные.rights || [];
+    С.типы = данные.types || [];
+    С.выбранныйОбъект = "";
+    С.данныеОбъекта = null;
+    ++С.поколениеОбъекта;
+    заполнитьФильтры();
+    заполнитьИтоги();
+    if(!С.роли.some(р => р.name === С.выбраннаяРоль)){
+      const изАдреса = new URLSearchParams(location.search).get("role") || "";
+      const естьПользователь = С.роли.some(р => р.name === "Пользователь");
+      if(изАдреса && С.роли.some(р => р.name === изАдреса)){
+        С.выбраннаяРоль = изАдреса;
+      } else if(естьПользователь){
+        С.выбраннаяРоль = "Пользователь";
+      } else {
+        С.выбраннаяРоль = С.роли.length ? С.роли[0].name : "";
+      }
+    }
+    renderRolesList();
+    await загрузитьРоль();
+  }catch(e){
+    document.getElementById("инфоМапы").textContent = "ошибка: " + e.message;
+    document.getElementById("содержимоеДеталей").innerHTML = `<p class="ошибка">Не удалось загрузить роли: ${esc(e.message)}</p>`;
+  }
+}
+
+function обновитьСсылку(){
+  try{
+    const у = new URL(location.href);
+    if(С.выбраннаяРоль) у.searchParams.set("role", С.выбраннаяРоль);
+    else у.searchParams.delete("role");
+    у.searchParams.delete("object");
+    history.replaceState(null, "", у.pathname + у.search);
+  }catch(_){}
+}
+
+async function загрузитьРоль(){
+  const поколение = ++С.поколениеРоли;
+  const поколениеКарты = ++С.поколениеКарты;
+  const роль = С.выбраннаяРоль;
+  обновитьСсылку();
+  renderRolesList();
+  if(!роль){
+    С.деталиРоли = null;
+    С.карта = null;
+    renderDetailsEmpty("Выберите роль слева или нажмите на карточку в обзоре.");
+    if(С.вкладка === "карта") показатьОбзорРолей();
+    else await загрузитьТаблицу();
+    return;
+  }
+  показатьЗагрузку("загрузка роли…");
+  try{
+    const [сведения, карта] = await Promise.all([
+      api("/api/roles/role?name=" + encodeURIComponent(роль)),
+      api(построитьЗапросКарты(0, ЛИМИТ_КАРТЫ))
+    ]);
+    if(поколение !== С.поколениеРоли || роль !== С.выбраннаяРоль) return;
+    С.деталиРоли = сведения;
+    if(!С.выбранныйОбъект) renderRoleDetails(сведения);
+    if(поколениеКарты === С.поколениеКарты){
+      С.карта = карта;
+      if(!С.выбранныйОбъект && С.вкладка === "карта") renderRoleMap(карта);
+    }
+    if(С.вкладка === "таблица") await загрузитьТаблицу();
+  }catch(e){
+    if(поколение !== С.поколениеРоли) return;
+    document.getElementById("инфоМапы").textContent = "ошибка: " + e.message;
+    document.getElementById("содержимоеДеталей").innerHTML = `<p class="ошибка">Не удалось загрузить роль: ${esc(e.message)}</p>`;
+  }
+}
+
+async function обновитьКарту(){
+  const поколение = ++С.поколениеКарты;
+  const роль = С.выбраннаяРоль;
+  if(!роль){
+    if(С.вкладка === "карта") показатьОбзорРолей();
+    else await загрузитьТаблицу();
+    return;
+  }
+  показатьЗагрузку("применение фильтров…");
+  try{
+    const карта = await api(построитьЗапросКарты(0, ЛИМИТ_КАРТЫ));
+    if(поколение !== С.поколениеКарты || роль !== С.выбраннаяРоль || С.выбранныйОбъект) return;
+    С.карта = карта;
+    if(С.вкладка === "карта") renderRoleMap(карта);
+    if(С.вкладка === "таблица") await загрузитьТаблицу();
+  }catch(e){
+    if(поколение !== С.поколениеКарты) return;
+    document.getElementById("инфоМапы").textContent = "ошибка: " + e.message;
+  }
+}
+
+async function загрузитьТаблицу(){
+  const поколение = ++С.поколениеТаблицы;
+  try{
+    const данные = await api(построитьЗапросКарты(С.таблица.offset, ЛИМИТ_ТАБЛИЦЫ));
+    if(поколение !== С.поколениеТаблицы) return;
+    С.таблица.items = данные.items || [];
+    С.таблица.total = данные.total || 0;
+    if(С.вкладка === "таблица"){
+      document.getElementById("инфоМапы").textContent = "всего записей: " + число(С.таблица.total);
+    }
+    renderTable();
+  }catch(e){
+    if(поколение !== С.поколениеТаблицы) return;
+    document.getElementById("телаТаблицы").innerHTML =
+      `<tr><td colspan="5" class="ошибка">${esc(e.message)}</td></tr>`;
+  }
+}
+
+function выбратьРоль(имя){
+  С.выбраннаяРоль = имя || "";
+  С.выбранныйОбъект = "";
+  С.данныеОбъекта = null;
+  С.таблица.offset = 0;
+  ++С.поколениеОбъекта;
+  загрузитьРоль();
+}
+
+async function открытьОбъект(ключ){
+  if(!ключ) return;
+  if(С.вкладка !== "карта") показатьВкладку("карта");
+  С.выбранныйОбъект = ключ;
+  const поколение = ++С.поколениеОбъекта;
+  document.getElementById("содержимоеДеталей").innerHTML = `<p class="пусто">загрузка объекта…</p>`;
+  document.getElementById("инфоМапы").textContent = "загрузка объекта…";
+  try{
+    const данные = await api("/api/roles/object?key=" + encodeURIComponent(ключ));
+    if(поколение !== С.поколениеОбъекта || С.выбранныйОбъект !== ключ) return;
+    С.данныеОбъекта = данные;
+    renderObjectMap(данные);
+    renderObjectDetails(данные);
+  }catch(e){
+    if(поколение !== С.поколениеОбъекта) return;
+    document.getElementById("инфоМапы").textContent = "ошибка: " + e.message;
+    document.getElementById("содержимоеДеталей").innerHTML = `<p class="ошибка">Не удалось загрузить объект: ${esc(e.message)}</p>`;
+  }
+}
+
+function закрытьОбъект(){
+  С.выбранныйОбъект = "";
+  С.данныеОбъекта = null;
+  ++С.поколениеОбъекта;
+  if(С.деталиРоли) renderRoleDetails(С.деталиРоли);
+  else if(!С.выбраннаяРоль) renderDetailsEmpty("Выберите роль или объект.");
+  if(С.выбраннаяРоль){
+    if(С.карта) renderRoleMap(С.карта);
+    else загрузитьРоль();
+  } else {
+    показатьОбзорРолей();
+  }
+}
+
+async function применитьФильтры(){
+  С.выбранныйОбъект = "";
+  С.данныеОбъекта = null;
+  ++С.поколениеОбъекта;
+  С.таблица.offset = 0;
+  if(С.вкладка === "таблица") await загрузитьТаблицу();
+  else await обновитьКарту();
+}
+
+function показатьВкладку(вкладка){
+  С.вкладка = вкладка;
+  document.getElementById("вкладкаКарта").classList.toggle("активна", вкладка === "карта");
+  document.getElementById("вкладкаТаблица").classList.toggle("активна", вкладка === "таблица");
+  document.getElementById("видКарта").style.display = вкладка === "карта" ? "flex" : "none";
+  document.getElementById("видТаблица").style.display = вкладка === "таблица" ? "flex" : "none";
+}
+function переключитьВкладку(вкладка){
+  if(С.вкладка === вкладка) return;
+  показатьВкладку(вкладка);
+  if(вкладка === "таблица"){
+    С.выбранныйОбъект = "";
+    С.данныеОбъекта = null;
+    ++С.поколениеОбъекта;
+    С.таблица.offset = 0;
+    if(С.деталиРоли) renderRoleDetails(С.деталиРоли);
+    else if(!С.выбраннаяРоль) renderDetailsEmpty("Выберите роль или объект.");
+    загрузитьТаблицу();
+  } else {
+    if(С.выбраннаяРоль){
+      if(С.деталиРоли) renderRoleDetails(С.деталиРоли);
+      if(С.карта) renderRoleMap(С.карта);
+      else загрузитьРоль();
+    } else {
+      показатьОбзорРолей();
+    }
+  }
+}
+
+/* --- детали роли и объекта --- */
+function секцияЧастот(заголовок, список, класс, пустое){
+  const элементы = список || [];
+  if(!элементы.length) return `<section class="д-секция"><h3>${esc(заголовок)}</h3><div class="пусто">${esc(пустое)}</div></section>`;
+  const видимые = элементы.slice(0, 30);
+  const ещё = элементы.length > видимые.length ? `<div class="д-примечание">показаны первые ${видимые.length} из ${элементы.length}</div>` : "";
+  const чипы = видимые.map(э => `<span class="бейдж ${класс}" title="${escAttr(э.name)}">${esc(короткоеИмяПрава(э.name))} <b>×${э.count}</b></span>`).join("");
+  return `<section class="д-секция"><h3>${esc(заголовок)}<span>${элементы.length} прав</span></h3><div class="д-бейджи">${чипы}</div>${ещё}</section>`;
+}
+function renderRoleDetails(данные){
+  const роль = данные.role || {name: С.выбраннаяРоль};
+  const стат = данные.stats || {};
+  const правила = данные.rlsRules || [];
+  let h = `<div class="д-шапка">
+    <div class="д-метка">РОЛЬ</div>
+    <div class="д-имя">${esc(роль.name || С.выбраннаяРоль)}</div>
+    ${роль.syn ? `<div class="д-син">${esc(роль.syn)}</div>` : ""}
+    ${роль.key ? `<div class="д-ключ">${esc(роль.key)}</div>` : ""}
+  </div>
+  <div class="д-статы">
+    <div class="д-стат"><b>${стат.total || 0}</b><span>записей</span></div>
+    <div class="д-стат з-зел"><b>${стат.allowed || 0}</b><span>с правами</span></div>
+    <div class="д-стат з-красн"><b>${стат.denied || 0}</b><span>с запретами</span></div>
+    <div class="д-стат з-жёлт"><b>${стат.rls || 0}</b><span>с RLS</span></div>
+  </div>`;
+  if(!стат.total){
+    h += `<p class="пусто">У роли нет записей о правах на объекты.</p>`;
+  } else {
+    h += секцияЧастот("Разрешённые права", данные.rights, "б-зел", "разрешённых прав нет");
+    h += секцияЧастот("Запрещённые права", данные.deniedRights, "б-красн", "запретов нет");
+    if(!правила.length){
+      h += `<section class="д-секция"><h3>RLS-ограничения</h3><div class="пусто">ограничений RLS нет</div></section>`;
+    } else {
+      const всегоУник = данные.rlsRulesTotal || правила.length;
+      const видимые = правила.slice(0, 100);
+      h += `<section class="д-секция"><h3>RLS-ограничения<span>уникальных: ${всегоУник}</span></h3>`;
+      if(всегоУник > видимые.length) h += `<div class="д-примечание">показаны первые ${видимые.length} из ${всегоУник}</div>`;
+      for(const пр of видимые){
+        const объекты = (пр.objects || []).length ? `<div class="rls-под">×${пр.count} · ${esc(пр.objects.join(", "))}</div>` : `<div class="rls-под">×${пр.count}</div>`;
+        h += `<div class="rls-правило"><div class="rls-текст">${esc(пр.rule)}</div>${объекты}</div>`;
+      }
+      h += `</section>`;
+    }
+  }
+  document.getElementById("содержимоеДеталей").innerHTML = h;
+}
+function праваБлок(заголовок, список, класс){
+  if(!список || !список.length) return "";
+  const чипы = список.map(п => `<span class="бейдж б-${класс}" title="${escAttr(имяПраваДляПодсказки(п))}">${esc(короткоеИмяПрава(п))}</span>`).join("");
+  return `<div class="д-строка"><span class="д-к">${esc(заголовок)}:</span><div class="д-права-список">${чипы}</div></div>`;
+}
+function renderObjectDetails(данные){
+  const мета = данные.meta || {};
+  const ключ = данные.object_key || мета.key || "";
+  const разд = разделитьКлюч(ключ);
+  const имя = мета.name || разд.имя;
+  const тип = мета.type || разд.тип;
+  const элементы = данные.items || [];
+  let h = `<button class="кнопка мини" id="кнопкаНазадКРоли">← к роли${С.выбраннаяРоль ? " «" + esc(С.выбраннаяРоль) + "»" : ""}</button>
+  <div class="д-шапка" style="margin-top:8px">
+    <div class="д-метка">${esc(тип || "ОБЪЕКТ")}</div>
+    <div class="д-имя">${esc(имя)}</div>
+    ${мета.syn ? `<div class="д-син">${esc(мета.syn)}</div>` : ""}
+    <div class="д-ключ">${esc(ключ)}</div>
+  </div>
+  <div class="д-статы">
+    <div class="д-стат"><b>${данные.role_count || 0}</b><span>ролей</span></div>
+    <div class="д-стат"><b>${данные.total || элементы.length}</b><span>записей</span></div>
+  </div>`;
+  if(!элементы.length){
+    h += `<p class="пусто">У объекта нет записей о правах ролей.</p>`;
+  } else {
+    h += `<div class="д-список-ролей">`;
+    for(const item of элементы){
+      const права = праваБлок("Разрешено", item.rights, "зел");
+      const запреты = праваБлок("Запрещено", item.denied, "красн");
+      const rls = (item.rls || []).length
+        ? `<div class="д-строка"><span class="д-к">RLS:</span>${item.rls.map(п => `<div class="rls-правило"><div class="rls-текст">${esc(п)}</div></div>`).join("")}</div>`
+        : "";
+      const новое = item.set_for_new ? `<div class="д-примечание">Установлено для новых объектов</div>` : "";
+      h += `<details class="д-роль ${классУзла(item)}">
+        <summary>
+          <span class="д-роль-имя">${esc(item.role)}</span>
+          <span class="д-роль-бейджи">${бейджиЗаписи(item)}</span>
+        </summary>
+        <div class="д-роль-тело">
+          ${права}${запреты}${rls}${новое}
+          <div><button class="кнопка мини ссылка-выбрать-роль" data-role="${escAttr(item.role)}">открыть роль</button></div>
+        </div>
+      </details>`;
+    }
+    h += `</div>`;
+  }
+  document.getElementById("содержимоеДеталей").innerHTML = h;
+}
+
+/* --- таблица --- */
+function renderTable(){
+  const элементы = С.таблица.items || [];
+  const всего = С.таблица.total || 0;
+  const offset = С.таблица.offset || 0;
+  const tbody = document.getElementById("телаТаблицы");
+  if(!элементы.length){
+    tbody.innerHTML = `<tr><td colspan="5" class="пусто-ячейка">Записей не найдено. Измените фильтры или выберите роль.</td></tr>`;
+  } else {
+    tbody.innerHTML = элементы.map(item => {
+      const права = item.rights || [], запреты = item.denied || [], rls = item.rls || [];
+      const ч = (массив, класс) => массив.length
+        ? массив.map(п => `<span class="бейдж б-${класс}" title="${escAttr(имяПраваДляПодсказки(п))}">${esc(короткоеИмяПрава(п))}</span>`).join("")
+        : `<span class="пусто">—</span>`;
+      return `<tr>
+        <td><a href="#" class="ссылка-роль" data-role="${escAttr(item.role)}">${esc(item.role)}</a></td>
+        <td><a href="#" class="ссылка-объект" data-key="${escAttr(item.object_key || item.object)}" title="${escAttr(item.object_key || item.object)}">${esc(item.object)}</a></td>
+        <td><div class="я-бейджи">${ч(права, "зел")}</div></td>
+        <td><div class="я-бейджи">${ч(запреты, "красн")}</div></td>
+        <td><div class="я-rls">${rls.length ? rls.map(п => `<div class="rls-строка">${esc(п)}</div>`).join("") : `<span class="пусто">—</span>`}</div></td>
+      </tr>`;
+    }).join("");
+  }
+  const с = всего && элементы.length ? offset + 1 : 0;
+  const по = Math.min(offset + элементы.length, всего);
+  document.getElementById("стрИнфо").textContent = `показано ${число(с)}–${число(по)} из ${число(всего)}`;
+  document.getElementById("стрНазад").disabled = offset <= 0;
+  document.getElementById("стрВперёд").disabled = !элементы.length || offset + элементы.length >= всего;
+}
+
+/* --- карта: DOM-узлы и SVG-связи --- */
+function применитьВид(){
+  const мир = document.getElementById("мир");
+  мир.style.transform = `translate(${С.вид.tx}px,${С.вид.ty}px) scale(${С.вид.scale})`;
+}
+function вписатьКарту(){
+  const сцена = document.getElementById("сцена");
+  const ш = сцена.clientWidth || 900, в = сцена.clientHeight || 600;
+  const w = С.вид.мирW, h = С.вид.мирH;
+  if(!w || !h) return;
+  const масштаб = Math.max(0.18, Math.min((ш - 20) / w, (в - 20) / h, 1));
+  С.вид.scale = масштаб;
+  С.вид.tx = (ш - w * масштаб) / 2;
+  С.вид.ty = (в - h * масштаб) / 2;
+  применитьВид();
+}
+function изменитьМасштаб(фактор, mx, my){
+  const старый = С.вид.scale;
+  const новый = Math.min(2.5, Math.max(0.15, старый * фактор));
+  if(новый === старый) return;
+  const wx = (mx - С.вид.tx) / старый, wy = (my - С.вид.ty) / старый;
+  С.вид.tx = mx - wx * новый;
+  С.вид.ty = my - wy * новый;
+  С.вид.scale = новый;
+  применитьВид();
+}
+
+const SVG_NS = "http://www.w3.org/2000/svg";
+function нарисоватьКарту(левый, правые, классыСвязей, режим){
+  const сцена = document.getElementById("сцена");
+  const мир = document.getElementById("мир");
+  const svg = document.getElementById("мирSvg");
+  const узлы = document.getElementById("мирУзлы");
+  заполнитьКартуСлои("мир");
+  svg.innerHTML = "";
+  узлы.innerHTML = "";
+  С.активнаяКарта = режим;
+
+  const ш = сцена.clientWidth || 900, в = сцена.clientHeight || 600;
+  const ШП = 250, ВП = 78, ЗХ = 28, ЗУ = 14;
+  const ШЛ = 270, ВЛ = 118;
+  const ОТСТУП = 24;
+  const xПравых = ОТСТУП + ШЛ + 90;
+  const клеткаШ = ШП + ЗХ, клеткаВ = ВП + ЗУ;
+  const N = Math.max(1, правые.length);
+  const соотношение = (ш / Math.max(1, в)) * (клеткаВ / клеткаШ);
+  let колонок = Math.max(1, Math.round(Math.sqrt(N * соотношение)));
+  колонок = Math.min(колонок, 6, Math.max(1, N));
+  const рядов = Math.max(1, Math.ceil(N / колонок));
+  const высотаСетки = рядов * клеткаВ - ЗУ;
+  const leftY = ОТСТУП + Math.max(0, (высотаСетки - ВЛ) / 2);
+  const ширинаМира = xПравых + колонок * клеткаШ - ЗХ + ОТСТУП;
+  const высотаМира = ОТСТУП + Math.max(высотаСетки, ВЛ) + ОТСТУП;
+
+  мир.style.width = ширинаМира + "px";
+  мир.style.height = высотаМира + "px";
+  svg.setAttribute("width", ширинаМира);
+  svg.setAttribute("height", высотаМира);
+  svg.setAttribute("viewBox", `0 0 ${ширинаМира} ${высотаМира}`);
+
+  // Связи: из середины правого края левой карточки к середине левого края правой.
+  const x1 = ОТСТУП + ШЛ;
+  const y1 = leftY + ВЛ / 2;
+  правые.forEach((узел, i) => {
+    const кол = i % колонок, ряд = Math.floor(i / колонок);
+    const x = xПравых + кол * клеткаШ;
+    const y = ОТСТУП + ряд * клеткаВ;
+    const x2 = x, y2 = y + ВП / 2;
+    const путь = document.createElementNS(SVG_NS, "path");
+    путь.setAttribute("d", `M ${x1} ${y1} C ${x1 + 75} ${y1}, ${x2 - 75} ${y2}, ${x2} ${y2}`);
+    путь.setAttribute("class", "ребро " + (классыСвязей[i] || "р-нейтр"));
+    svg.appendChild(путь);
+  });
+
+  // Левая (главная) карточка.
+  {
+    const д = document.createElement("div");
+    д.className = "узел узел-главный " + (левый.класс || "");
+    д.style.left = ОТСТУП + "px";
+    д.style.top = leftY + "px";
+    д.style.width = ШЛ + "px";
+    д.style.height = ВЛ + "px";
+    if(левый.title) д.title = левый.title;
+    if(левый.тип === "object"){
+      д.innerHTML = `<div class="у-шапка"><span>${esc(левый.метка || "ОБЪЕКТ")}</span>${левый.типОбъекта ? `<span class="у-тип">${esc(левый.типОбъекта)}</span>` : ""}</div>
+        <div class="у-имя-главная">${esc(левый.имя || "")}</div>
+        ${левый.син ? `<div class="у-син">${esc(левый.син)}</div>` : ""}
+        ${левый.ключ ? `<div class="у-ключ">${esc(левый.ключ)}</div>` : ""}
+        <div class="у-бейджи">${левый.бейджи || ""}</div>`;
+    } else {
+      д.innerHTML = `<div class="у-шапка"><span>${esc(левый.метка || "РОЛЬ")}</span></div>
+        <div class="у-имя-главная">${esc(левый.имя || "")}</div>
+        ${левый.син ? `<div class="у-син">${esc(левый.син)}</div>` : ""}
+        <div class="у-бейджи">${левый.бейджи || ""}</div>`;
+    }
+    узлы.appendChild(д);
+  }
+
+  // Правые карточки.
+  правые.forEach((узел, i) => {
+    const кол = i % колонок, ряд = Math.floor(i / колонок);
+    const x = xПравых + кол * клеткаШ;
+    const y = ОТСТУП + ряд * клеткаВ;
+    const д = document.createElement("div");
+    д.className = "узел " + (узел.класс || "");
+    д.style.left = x + "px";
+    д.style.top = y + "px";
+    д.style.width = ШП + "px";
+    д.style.height = ВП + "px";
+    if(узел.title) д.title = узел.title;
+    if(узел.тип === "object"){
+      д.innerHTML = `<div class="у-шапка"><span class="у-тип">${esc(узел.типОбъекта || "объект")}</span></div>
+        <div class="у-имя" title="${escAttr(узел.полноеИмя || узел.имя || "")}">${esc(узел.имя || "")}</div>
+        <div class="у-бейджи">${узел.бейджи || ""}</div>`;
+    } else {
+      д.innerHTML = `<div class="у-имя" title="${escAttr(узел.имя || "")}">${esc(узел.имя || "")}</div>
+        <div class="у-бейджи">${узел.бейджи || ""}</div>`;
+    }
+    if(узел.клик) д.addEventListener("click", (е) => {
+      if(перетаскивание.двигали) return;
+      е.stopPropagation();
+      узел.клик();
+    });
+    узлы.appendChild(д);
+  });
+
+  С.вид.мирW = ширинаМира;
+  С.вид.мирH = высотаМира;
+  вписатьКарту();
+}
+
+function renderRoleMap(карта){
+  const элементы = (карта && карта.items) || [];
+  const всего = (карта && карта.total) || 0;
+  const инфо = document.getElementById("инфоМапы");
+  if(!элементы.length){
+    С.активнаяКарта = "empty";
+    заполнитьКартуСлои("пусто");
+    document.getElementById("пустоеСостояние").innerHTML =
+      "<div><b>Ничего не найдено.</b><br>Измените фильтры или выберите другую роль.</div>";
+    инфо.textContent = "записей нет";
+    return;
+  }
+  const сведения = С.деталиРоли || {};
+  const роль = сведения.role || {name: С.выбраннаяРоль};
+  const стат = сведения.stats || {};
+  const левый = {
+    тип: "role", метка: "РОЛЬ", класс: "у-роль",
+    имя: роль.name || С.выбраннаяРоль,
+    син: роль.syn || "",
+    бейджи: статБейджи(стат),
+    title: `Роль ${роль.name || С.выбраннаяРоль}`
+  };
+  const правые = элементы.map(item => {
+    const разд = разделитьКлюч(item.object || item.object_key || "");
+    return {
+      тип: "object",
+      класс: классУзла(item),
+      имя: разд.имя,
+      типОбъекта: разд.тип,
+      полноеИмя: item.object || "",
+      бейджи: бейджиЗаписи(item),
+      title: (item.object || "") + "\n" + подсказкаЗаписи(item),
+      клик: () => открытьОбъект(item.object_key || item.object)
+    };
+  });
+  const связи = элементы.map(классСвязи);
+  инфо.textContent = `записей: ${число(всего)}${всего > элементы.length ? ` · на карте первые ${элементы.length}` : ""} · колесо — масштаб, тянуть фон — сдвиг`;
+  нарисоватьКарту(левый, правые, связи, "role");
+}
+
+function renderObjectMap(данные){
+  const элементы = (данные && данные.items) || [];
+  const инфо = document.getElementById("инфоМапы");
+  if(!элементы.length){
+    С.активнаяКарта = "empty";
+    заполнитьКартуСлои("пусто");
+    document.getElementById("пустоеСостояние").innerHTML =
+      "<div><b>У объекта нет прав ролей.</b></div>";
+    инфо.textContent = "записей нет";
+    return;
+  }
+  const мета = данные.meta || {};
+  const ключ = данные.object_key || мета.key || "";
+  const разд = разделитьКлюч(ключ);
+  const левый = {
+    тип: "object", метка: "ОБЪЕКТ", класс: "у-объект",
+    типОбъекта: мета.type || разд.тип,
+    имя: мета.name || разд.имя,
+    син: мета.syn || "",
+    ключ,
+    бейджи: `<span class="бейдж б-сер">ролей: ${данные.role_count || 0}</span>`,
+    title: ключ + (мета.syn ? "\n" + мета.syn : "")
+  };
+  const видимые = элементы.slice(0, ЛИМИТ_КАРТЫ);
+  const правые = видимые.map(item => ({
+    тип: "role",
+    класс: классУзла(item),
+    имя: item.role,
+    бейджи: бейджиЗаписи(item),
+    title: item.role + "\n" + подсказкаЗаписи(item),
+    клик: () => выбратьРоль(item.role)
+  }));
+  const связи = видимые.map(классСвязи);
+  инфо.textContent = `ролей: ${число(данные.role_count || элементы.length)}${элементы.length > видимые.length ? ` · на карте первые ${видимые.length}` : ""} · нажмите роль, чтобы вернуться к ней`;
+  нарисоватьКарту(левый, правые, связи, "object");
+}
+
+/* --- панорамирование и масштаб карты --- */
+const перетаскивание = {активно: false, двигали: false, x: 0, y: 0, tx0: 0, ty0: 0};
+function инициализацияКарты(){
+  const сцена = document.getElementById("сцена");
+  сцена.addEventListener("mousedown", (е) => {
+    if(е.button !== 0) return;
+    if(е.target.closest(".узел")) return;
+    if(е.target.closest(".карта-кнопки") || е.target.closest(".легенда")) return;
+    if(С.активнаяКарта !== "role" && С.активнаяКарта !== "object") return;
+    перетаскивание.активно = true;
+    перетаскивание.двигали = false;
+    перетаскивание.x = е.clientX;
+    перетаскивание.y = е.clientY;
+    перетаскивание.tx0 = С.вид.tx;
+    перетаскивание.ty0 = С.вид.ty;
+    сцена.classList.add("тащит");
+    е.preventDefault();
+  });
+  window.addEventListener("mousemove", (е) => {
+    if(!перетаскивание.активно) return;
+    const dx = е.clientX - перетаскивание.x;
+    const dy = е.clientY - перетаскивание.y;
+    if(Math.abs(dx) + Math.abs(dy) > 3) перетаскивание.двигали = true;
+    С.вид.tx = перетаскивание.tx0 + dx;
+    С.вид.ty = перетаскивание.ty0 + dy;
+    применитьВид();
+  });
+  window.addEventListener("mouseup", () => {
+    if(!перетаскивание.активно) return;
+    перетаскивание.активно = false;
+    сцена.classList.remove("тащит");
+    setTimeout(() => { перетаскивание.двигали = false; }, 0);
+  });
+  сцена.addEventListener("wheel", (е) => {
+    if(С.активнаяКарта !== "role" && С.активнаяКарта !== "object") return;
+    е.preventDefault();
+    const прямоугольник = сцена.getBoundingClientRect();
+    const mx = е.clientX - прямоугольник.left;
+    const my = е.clientY - прямоугольник.top;
+    const фактор = е.deltaY < 0 ? 1.12 : 1 / 1.12;
+    изменитьМасштаб(фактор, mx, my);
+  }, {passive: false});
+  document.getElementById("вписать").onclick = вписатьКарту;
+  document.getElementById("масштабПлюс").onclick = () => изменитьМасштаб(1.2, сцена.clientWidth / 2, сцена.clientHeight / 2);
+  document.getElementById("масштабМинус").onclick = () => изменитьМасштаб(1 / 1.2, сцена.clientWidth / 2, сцена.clientHeight / 2);
+  window.addEventListener("resize", () => {
+    if(С.активнаяКарта === "role" || С.активнаяКарта === "object") вписатьКарту();
+  });
+}
+
+/* --- события страницы --- */
+function инициализацияСтраницы(){
+  let таймерПоиска = null;
+  const применитьСЗадержкой = () => {
+    clearTimeout(таймерПоиска);
+    таймерПоиска = setTimeout(() => { применитьФильтры(); }, 320);
+  };
+  document.getElementById("поискОбъекта").addEventListener("input", (е) => {
+    С.фильтры.q = е.target.value.trim();
+    применитьСЗадержкой();
+  });
+  document.getElementById("фильтрПраво").addEventListener("change", (е) => {
+    С.фильтры.right = е.target.value;
+    применитьФильтры();
+  });
+  document.getElementById("фильтрУсловие").addEventListener("change", (е) => {
+    С.фильтры.filter = е.target.value;
+    применитьФильтры();
+  });
+  document.getElementById("фильтрТип").addEventListener("change", (е) => {
+    С.фильтры.type = е.target.value;
+    применитьФильтры();
+  });
+  document.getElementById("сброситьФильтры").onclick = () => {
+    clearTimeout(таймерПоиска);
+    С.фильтры = {q: "", right: "", filter: "", type: ""};
+    заполнитьФильтры();
+    применитьФильтры();
+  };
+  document.getElementById("поискРоли").addEventListener("input", (е) => {
+    С.поискРоли = е.target.value.trim().toLowerCase();
+    renderRolesList();
+  });
+  document.getElementById("списокРолей").addEventListener("click", (е) => {
+    const li = е.target.closest("li[data-role]");
+    if(!li) return;
+    выбратьРоль(li.dataset.role);
+  });
+  document.getElementById("обзорРолей").addEventListener("click", (е) => {
+    const к = е.target.closest(".обзор-карта");
+    if(!к) return;
+    выбратьРоль(к.dataset.role);
+  });
+  document.getElementById("вкладкаКарта").onclick = () => переключитьВкладку("карта");
+  document.getElementById("вкладкаТаблица").onclick = () => переключитьВкладку("таблица");
+  document.getElementById("стрНазад").onclick = () => {
+    if(С.таблица.offset <= 0) return;
+    С.таблица.offset = Math.max(0, С.таблица.offset - ЛИМИТ_ТАБЛИЦЫ);
+    загрузитьТаблицу();
+  };
+  document.getElementById("стрВперёд").onclick = () => {
+    if(С.таблица.offset + ЛИМИТ_ТАБЛИЦЫ >= С.таблица.total) return;
+    С.таблица.offset += ЛИМИТ_ТАБЛИЦЫ;
+    загрузитьТаблицу();
+  };
+  document.getElementById("телаТаблицы").addEventListener("click", (е) => {
+    const роль = е.target.closest(".ссылка-роль");
+    if(роль){
+      е.preventDefault();
+      выбратьРоль(роль.dataset.role);
+      return;
+    }
+    const объект = е.target.closest(".ссылка-объект");
+    if(объект){
+      е.preventDefault();
+      открытьОбъект(объект.dataset.key);
+    }
+  });
+  document.getElementById("содержимоеДеталей").addEventListener("click", (е) => {
+    if(е.target.closest("#кнопкаНазадКРоли")){
+      закрытьОбъект();
+      return;
+    }
+    const кнопка = е.target.closest(".ссылка-выбрать-роль");
+    if(кнопка && кнопка.dataset.role) выбратьРоль(кнопка.dataset.role);
+  });
+  инициализацияКарты();
+}
+
+инициализацияКонфигураций();
+инициализацияСтраницы();
+старт();
+</script>
+</body>
+</html>
