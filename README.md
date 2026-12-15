@@ -62,18 +62,19 @@ bin\graph1c-runner.exe ingest -config ut11
 bin\graph1c-runner.exe serve  -config ut11
 ```
 
-Реестр — `bin\graph1c-configs.json`; он локальный и в git не попадает.
+Реестр хранится в SurrealDB, в служебном пространстве `graph1c` (`graph1c/graph1c`,
+таблица `cfg_config`). Конфигурации не могут занимать пространство `graph1c`;
+база по умолчанию совпадает с пространством имён конфигурации.
 После `configs add` первая запись становится конфигурацией по умолчанию:
-`bin\graph1c-runner.exe` без аргументов и без явных `-ns`/`-db`/`-cfg`/`-listen`
-обслуживает именно её. Подробности, правила ID и ограничения — в
-[CONFIGS.md](CONFIGS.md).
+`bin\graph1c-runner.exe` без аргументов обслуживает именно её. Подробности,
+правила ID и ограничения — в [CONFIGS.md](CONFIGS.md).
 
 ## Сборка
 
 ```powershell
 make build
 # или
-go build -o bin/graph1c-runner.exe ./cmd/graph1c-runner
+go build -ldflags "-H=windowsgui" -o bin/graph1c-runner.exe ./cmd/graph1c-runner
 go build -o bin/graph1c-mcp-stdio.exe ./cmd/graph1c-mcp-stdio
 ```
 

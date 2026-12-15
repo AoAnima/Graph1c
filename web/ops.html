@@ -333,15 +333,9 @@
             <input type="text" id="новоеНазвание" placeholder="например: УТ 11 Мини" spellcheck="false">
           </div>
         </div>
-        <div class="grid2">
-          <div>
-            <label for="новыйNS">Имя пространства имён (пусто = ID)</label>
-            <input type="text" id="новыйNS" placeholder="например: ut11mini" spellcheck="false">
-          </div>
-          <div>
-            <label for="новаяБаза">Имя базы SurrealDB (пусто = graph1c)</label>
-            <input type="text" id="новаяБаза" placeholder="graph1c" spellcheck="false">
-          </div>
+        <div>
+          <label for="новыйNS">Имя пространства имён (пусто = ID)</label>
+          <input type="text" id="новыйNS" placeholder="например: ut11mini" spellcheck="false">
         </div>
         <label for="новыйDump">Каталог XML-выгрузки (если пусто — поле ниже)</label>
         <input type="text" id="новыйDump" placeholder="C:\...\Конфигурация" spellcheck="false">
@@ -1113,7 +1107,7 @@ function нарисоватьКонфигурации(данные) {
       li.appendChild(имя);
       const деталь = document.createElement("span");
       деталь.className = "деталь";
-      деталь.textContent = [к.ns || к.id, к.db || "graph1c"].join(" / ");
+      деталь.textContent = [к.ns || к.id, к.db || к.ns || к.id].join(" / ");
       li.appendChild(деталь);
       if (к.objects) {
         const числа = document.createElement("span");
@@ -1173,7 +1167,7 @@ function открытьМодалкуУдаления(к) {
   const ошибка = document.getElementById("ошибкаПодтвержденияУдаления");
   текст.textContent = "Безвозвратно удалить конфигурацию «" + (к.title || к.id) +
     "» (ID: " + к.id + "), пространство «" + (к.ns || к.id) +
-    "» и базу «" + (к.db || "graph1c") + "» со всеми данными графа.";
+    "» и базу «" + (к.db || к.ns || к.id) + "» со всеми данными графа.";
   поле.value = "";
   ошибка.textContent = "";
   document.getElementById("модалкаУдаления").classList.add("показана");
@@ -1257,7 +1251,7 @@ function показатьФормуНовой() {
   форма.hidden = false;
   // Кнопку можно нажать и на уже загруженной странице: тогда поля настроек
   // успели заполниться из /api/ops. Новая конфигурация начинается с пустых.
-  ["новыйID", "новоеНазвание", "новыйNS", "новаяБаза", "новыйDump",
+  ["новыйID", "новоеНазвание", "новыйNS", "новыйDump",
    "выгрузка", "платформа", "c1_server", "c1_ref", "c1_user", "c1_password",
    "c1_v8path", "c1_dumpdir", "источникГлавы8"].forEach(id => {
     const поле = document.getElementById(id);
@@ -1312,7 +1306,7 @@ async function построитьГраф() {
   const кнопка = document.getElementById("построитьГраф");
   const статусНастроек = document.getElementById("статусНастроек");
   const формаОткрыта = !document.getElementById("формаКонфигурации").hidden && режимНовой;
-  let id, название, dump, ns, db, новая = false;
+  let id, название, dump, ns, новая = false;
 
   if (формаОткрыта) {
     // Форма новой конфигурации: строим именно то, что в ней введено.
@@ -1328,7 +1322,6 @@ async function построитьГраф() {
     название = значение("новоеНазвание") || id;
     dump = значение("новыйDump") || значение("выгрузка") || значение("c1_dumpdir");
     ns = значение("новыйNS") || id;
-    db = значение("новаяБаза") || "graph1c";
     новая = true;
   } else {
     // Обычный режим: кнопка относится к блоку, выбранному в сайдбаре.
@@ -1352,11 +1345,10 @@ async function построитьГраф() {
     название = к.title || к.id;
     dump = к.dump || значение("выгрузка") || значение("c1_dumpdir");
     ns = к.ns || к.id;
-    db = к.db || "graph1c";
   }
 
   const поля = поляФормы();
-  const тело = Object.assign({}, поля, {id, title: название, dump, ns, db});
+  const тело = Object.assign({}, поля, {id, title: название, dump, ns});
   кнопка.disabled = true;
   статусНастроек.className = "muted-note";
   статусНастроек.textContent = "ставлю задачу сборки...";

@@ -92,7 +92,6 @@ func (п *Панель) зарегистрироватьAPIКонфигурац�
 			Title      string `json:"title"`
 			Dump       string `json:"dump"`
 			NS         string `json:"ns"`
-			DB         string `json:"db"`
 			Server     string `json:"server"`
 			Ref        string `json:"ref"`
 			User1C     string `json:"user1c"`
@@ -110,10 +109,11 @@ func (п *Панель) зарегистрироватьAPIКонфигурац�
 			ошибка(w, fmt.Errorf("укажите ID конфигурации"))
 			return
 		}
-		конфигурация := configs.Нормализовать(configs.Конфигурация{
-			ID: тело.ID, Название: тело.Title, Пространство: тело.NS,
-			База: тело.DB, Выгрузка: тело.Dump,
-		})
+		// Имя базы из панели не принимаем: новая конфигурация получает базу
+		// по имени своего пространства, а существующая сохраняет прежнюю.
+		конфигурация := configs.Конфигурация{
+			ID: тело.ID, Название: тело.Title, Пространство: тело.NS, Выгрузка: тело.Dump,
+		}
 		if _, есть := п.менеджерКонфигураций.Получить(конфигурация.ID); есть {
 			var err error
 			конфигурация, err = п.менеджерКонфигураций.Изменить(конфигурация)
@@ -240,14 +240,13 @@ func (п *Панель) обработатьДобавитьКонфигурац
 		Title string `json:"title"`
 		Dump  string `json:"dump"`
 		NS    string `json:"ns"`
-		DB    string `json:"db"`
 	}
 	if err := json.NewDecoder(r.Body).Decode(&тело); err != nil {
 		ошибка(w, fmt.Errorf("не удалось разобрать запрос: %w", err))
 		return
 	}
 	к, err := п.менеджерКонфигураций.Добавить(configs.Конфигурация{
-		ID: тело.ID, Название: тело.Title, Выгрузка: тело.Dump, Пространство: тело.NS, База: тело.DB,
+		ID: тело.ID, Название: тело.Title, Выгрузка: тело.Dump, Пространство: тело.NS,
 	})
 	if err != nil {
 		ошибка(w, err)
