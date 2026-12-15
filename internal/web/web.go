@@ -217,6 +217,11 @@ type Панель struct {
 	// обработчикMCP обслуживает MCP endpoint (/mcp) для агентов.
 	обработчикMCP http.Handler
 
+	// Менеджер конфигураций: список конфигураций, очередь загрузок, выбор активной.
+	менеджерКонфигураций *МенеджерКонфигураций
+	контекстМьютекс      sync.Mutex
+	активнаяКонфигурация string
+
 	// путьНастроек — JSON-файл рядом с бинарём для запоминания путей (cfg/hbk).
 	путьНастроек string
 
@@ -450,6 +455,10 @@ func (п *Панель) Обработчик() http.Handler {
 	п.ручкиСтатистики(м)
 	п.ручкаИмпортаИсточникаГлавы(м)
 
+	// Управление конфигурациями: список, добавление, загрузка, обновление,
+	// удаление и выбор. Эти маршруты не требуют выбранной конфигурации.
+	п.зарегистрироватьAPIКонфигураций(м)
+
 	// MCP endpoint для агентов (HTTP transport протокола MCP).
 	м.HandleFunc("/mcp", func(w http.ResponseWriter, r *http.Request) {
 		if п.обработчикMCP == nil {
@@ -459,6 +468,8 @@ func (п *Панель) Обработчик() http.Handler {
 		п.обработчикMCP.ServeHTTP(w, r)
 	})
 
+	// Конфигурация запроса применяется глобальным фильтром ниже — здесь
+	// обработчики остаются обычными read-функциями панели.
 	м.HandleFunc("/api/summary", func(w http.ResponseWriter, r *http.Request) {
 		отдать(w, п.сводка())
 	})
@@ -671,7 +682,27 @@ func (п *Панель) Обработчик() http.Handler {
 	} {
 		м.HandleFunc(имя, п.отдатьФайл(файл))
 	}
-	return м
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if strings.HasPrefix(r.URL.Path, "/api/") &&
+			!strings.HasPrefix(r.URL.Path, "/api/configs") &&
+			!strings.HasPrefix(r.URL.Path, "/api/tasks") &&
+			!strings.HasPrefix(r.URL.Path, "/api/settings") &&
+			!strings.HasPrefix(r.URL.Path, "/api/ops") {
+			// Один воркер контекста: пока запрос читает граф, другой запрос
+			// не может подменить хранилище и снимки другой конфигурации.
+			п.контекстМьютекс.Lock()
+			if err := п.применитьКонфигурациюЗапроса(r); err != nil {
+				п.контекстМьютекс.Unlock()
+				ошибка(w, err)
+				return
+			}
+			defer func() {
+				п.сохранитьКонтекстКонфигурации()
+				п.контекстМьютекс.Unlock()
+			}()
+		}
+		м.ServeHTTP(w, r)
+	})
 }
 
 func отдать(w http.ResponseWriter, v any) {

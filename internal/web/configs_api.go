@@ -1,0 +1,230 @@
+package web
+
+import (
+	"encoding/json"
+	"fmt"
+	"net/http"
+	"strings"
+
+	"graph1c/internal/configs"
+)
+
+func (п *Панель) УстановитьМенеджерКонфигураций(м *МенеджерКонфигураций) {
+	п.менеджерКонфигураций = м
+}
+
+// применитьКонфигурациюЗапроса вызывается под п.контекстМьютекс: обработчики
+// панели читают поля п.к/п.граф/п.индекс напрямую, поэтому контекст нельзя
+// менять, пока запрос ещё не дочитал граф.
+func (п *Панель) применитьКонфигурациюЗапроса(r *http.Request) error {
+	if п.менеджерКонфигураций == nil {
+		return nil
+	}
+	id, err := п.менеджерКонфигураций.РазрешитьID(configIDИзЗапроса(r))
+	if err != nil {
+		return err
+	}
+	к, err := п.менеджерКонфигураций.Контекст(id)
+	if err != nil {
+		return err
+	}
+	п.активнаяКонфигурация = id
+	п.к = к.Хранилище
+	п.каталог = к.ПутьКонфигурации
+	if v := к.Граф.Load(); v != nil {
+		п.граф.Store(v)
+	} else {
+		// Снимок строится из п.к, поэтому перечитывать его можно только после
+		// подмены клиента. Иначе панель показывает граф старого пространства
+		// graph1c, загруженный при старте, под видом выбранной конфигурации.
+		п.граф.Store(nil)
+		if err := п.перечитатьГраф(); err != nil {
+			return fmt.Errorf("граф конфигурации %q: %w", id, err)
+		}
+	}
+	if v := к.Индекс.Load(); v != nil {
+		п.индекс.Store(v)
+	} else {
+		п.индекс.Store(nil)
+	}
+	return nil
+}
+
+func (п *Панель) сохранитьКонтекстКонфигурации() {
+	if п.менеджерКонфигураций == nil || п.активнаяКонфигурация == "" {
+		return
+	}
+	id := п.активнаяКонфигурация
+	граф := п.граф.Load()
+	индекс := п.индекс.Load()
+	к, err := п.менеджерКонфигураций.Контекст(id)
+	if err != nil {
+		return
+	}
+	if граф != nil {
+		к.Граф.Store(граф)
+	}
+	if индекс != nil {
+		к.Индекс.Store(индекс)
+	}
+}
+
+func (п *Панель) зарегистрироватьAPIКонфигураций(mux *http.ServeMux) {
+	mux.HandleFunc("/api/configs", func(w http.ResponseWriter, r *http.Request) {
+		switch r.Method {
+		case http.MethodGet:
+			п.обработатьСписокКонфигураций(w, r)
+		case http.MethodPost:
+			п.обработатьДобавитьКонфигурацию(w, r)
+		default:
+			http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
+		}
+	})
+	mux.HandleFunc("/api/configs/", func(w http.ResponseWriter, r *http.Request) {
+		путь := strings.TrimPrefix(r.URL.Path, "/api/configs/")
+		части := strings.Split(strings.Trim(путь, "/"), "/")
+		if len(части) == 0 || части[0] == "" {
+			http.NotFound(w, r)
+			return
+		}
+		id := части[0]
+		действие := ""
+		if len(части) > 1 {
+			действие = части[1]
+		}
+		switch {
+		case r.Method == http.MethodDelete && действие == "":
+			п.обработатьУдалитьКонфигурацию(w, r, id)
+		case r.Method == http.MethodPost && действие == "load":
+			п.обработатьЗадачуКонфигурации(w, r, id, "load")
+		case r.Method == http.MethodPost && действие == "update":
+			п.обработатьЗадачуКонфигурации(w, r, id, "update")
+		case r.Method == http.MethodPost && действие == "select":
+			п.обработатьВыбратьКонфигурацию(w, r, id)
+		case r.Method == http.MethodGet && действие == "status":
+			п.обработатьСтатусКонфигурации(w, r, id)
+		default:
+			http.NotFound(w, r)
+		}
+	})
+	mux.HandleFunc("/api/tasks/", func(w http.ResponseWriter, r *http.Request) {
+		id := strings.TrimPrefix(r.URL.Path, "/api/tasks/")
+		id = strings.Trim(id, "/")
+		if id == "" {
+			http.NotFound(w, r)
+			return
+		}
+		if п.менеджерКонфигураций == nil {
+			http.Error(w, "менеджер конфигураций не настроен", http.StatusServiceUnavailable)
+			return
+		}
+		задача, ok := п.менеджерКонфигураций.СтатусЗадачи(id)
+		if !ok {
+			http.NotFound(w, r)
+			return
+		}
+		отдать(w, задача)
+	})
+}
+
+func (п *Панель) обработатьСписокКонфигураций(w http.ResponseWriter, r *http.Request) {
+	if п.менеджерКонфигураций == nil {
+		отдать(w, map[string]any{"configs": []any{}, "active": ""})
+		return
+	}
+	список := п.менеджерКонфигураций.Список()
+	результат := make([]map[string]any, 0, len(список))
+	for _, к := range список {
+		статус := п.менеджерКонфигураций.СтатусКонфигурации(к.ID)
+		результат = append(результат, map[string]any{
+			"id":       к.ID,
+			"title":    к.Название,
+			"ns":       к.Пространство,
+			"db":       к.База,
+			"dump":     к.Выгрузка,
+			"panel":    к.Панель,
+			"loadedAt": к.Загружено,
+			"objects":  к.Объектов,
+			"edges":    к.Связей,
+			"calls":    к.Вызовов,
+			"task":     статус,
+		})
+	}
+	отдать(w, map[string]any{"configs": результат, "active": п.менеджерКонфигураций.Активный()})
+}
+
+func (п *Панель) обработатьДобавитьКонфигурацию(w http.ResponseWriter, r *http.Request) {
+	if п.менеджерКонфигураций == nil {
+		http.Error(w, "менеджер конфигураций не настроен", http.StatusServiceUnavailable)
+		return
+	}
+	var тело struct {
+		ID    string `json:"id"`
+		Title string `json:"title"`
+		Dump  string `json:"dump"`
+		NS    string `json:"ns"`
+		DB    string `json:"db"`
+	}
+	if err := json.NewDecoder(r.Body).Decode(&тело); err != nil {
+		ошибка(w, fmt.Errorf("не удалось разобрать запрос: %w", err))
+		return
+	}
+	к, err := п.менеджерКонфигураций.Добавить(configs.Конфигурация{
+		ID: тело.ID, Название: тело.Title, Выгрузка: тело.Dump, Пространство: тело.NS, База: тело.DB,
+	})
+	if err != nil {
+		ошибка(w, err)
+		return
+	}
+	отдать(w, к)
+}
+
+func (п *Панель) обработатьУдалитьКонфигурацию(w http.ResponseWriter, r *http.Request, id string) {
+	if п.менеджерКонфигураций == nil {
+		http.Error(w, "менеджер конфигураций не настроен", http.StatusServiceUnavailable)
+		return
+	}
+	if err := п.менеджерКонфигураций.Удалить(id); err != nil {
+		ошибка(w, err)
+		return
+	}
+	отдать(w, map[string]any{"ok": true, "id": id})
+}
+
+func (п *Панель) обработатьЗадачуКонфигурации(w http.ResponseWriter, r *http.Request, id, вид string) {
+	if п.менеджерКонфигураций == nil {
+		http.Error(w, "менеджер конфигураций не настроен", http.StatusServiceUnavailable)
+		return
+	}
+	задача, err := п.менеджерКонфигураций.ПоставитьЗадачу(вид, id)
+	if err != nil {
+		ошибка(w, err)
+		return
+	}
+	отдать(w, задача)
+}
+
+func (п *Панель) обработатьВыбратьКонфигурацию(w http.ResponseWriter, r *http.Request, id string) {
+	if п.менеджерКонфигураций == nil {
+		http.Error(w, "менеджер конфигураций не настроен", http.StatusServiceUnavailable)
+		return
+	}
+	if err := п.менеджерКонфигураций.УстановитьАктивный(id); err != nil {
+		ошибка(w, err)
+		return
+	}
+	отдать(w, map[string]any{"ok": true, "active": id})
+}
+
+func (п *Панель) обработатьСтатусКонфигурации(w http.ResponseWriter, r *http.Request, id string) {
+	if п.менеджерКонфигураций == nil {
+		http.Error(w, "менеджер конфигураций не настроен", http.StatusServiceUnavailable)
+		return
+	}
+	к, ok := п.менеджерКонфигураций.Получить(id)
+	if !ok {
+		http.NotFound(w, r)
+		return
+	}
+	отдать(w, map[string]any{"config": к, "task": п.менеджерКонфигураций.СтатусКонфигурации(id)})
+}
