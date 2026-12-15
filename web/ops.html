@@ -150,6 +150,18 @@
   button:hover { border-color:var(--accent2); }
   button.primary { background:linear-gradient(135deg, var(--accent), var(--accent2)); color:#1a1026; border:0; }
   :root[data-theme="light"] button.primary { color:white; }
+  button.опасно {
+    color:var(--bad); border-color:color-mix(in srgb, var(--bad) 60%, var(--border));
+    background:color-mix(in srgb, var(--bad) 10%, transparent);
+  }
+  button.опасно:hover:not(:disabled) { border-color:var(--bad); background:color-mix(in srgb, var(--bad) 18%, transparent); }
+  .зонаОпасности {
+    margin-top:14px; padding:12px; border-radius:12px;
+    border:1px solid color-mix(in srgb, var(--bad) 55%, var(--border));
+    background:color-mix(in srgb, var(--bad) 7%, transparent);
+  }
+  .зонаОпасности h3 { margin:0; color:var(--bad); font-size:13px; }
+  .зонаОпасности .muted-note { margin-top:5px; }
   .hint { color:var(--muted); font-size:12px; margin-top:8px; line-height:1.45; }
 
   /* ops list */
@@ -292,6 +304,13 @@
       </div>
       <div id="список"></div>
       <div id="статус" class="muted-note" style="margin-top:10px"></div>
+      <div class="зонаОпасности">
+        <h3>Опасная зона</h3>
+        <div id="подсказкаУдаления" class="muted-note">Выберите конфигурацию в сайдбаре, чтобы удалить её базу и пространство имён.</div>
+        <div class="btn-row">
+          <button type="button" id="удалитьБазу" class="опасно" disabled>Удалить базу</button>
+        </div>
+      </div>
     </section>
 
     <section class="card">
@@ -1036,9 +1055,10 @@ function нарисоватьКонфигурации(данные) {
   const ul = document.getElementById("списокКонфигураций");
   const статусСписка = document.getElementById("конфигурацииСтатус");
   const конфигурации = (данные && данные.configs) || [];
-  // «Построить граф» без открытой формы должен строить именно выбранный блок,
-  // а не создавать новую конфигурацию из пустых полей.
+  // «Построить граф» и «Удалить базу» без открытой формы должны относиться
+  // именно к выбранному блоку, а не к пустым полям формы.
   выбраннаяКонфигурация = конфигурации.find(k => k.id === (данные && данные.active)) || null;
+  обновитьКнопкуУдаления();
   ul.innerHTML = "";
   if (!конфигурации.length) {
     const li = document.createElement("li");
@@ -1089,11 +1109,80 @@ async function загрузитьСписокКонфигураций() {
   }
 }
 
+function обновитьКнопкуУдаления() {
+  const кнопка = document.getElementById("удалитьБазу");
+  const подсказка = document.getElementById("подсказкаУдаления");
+  if (!кнопка || !подсказка) return;
+  const к = выбраннаяКонфигурация;
+  const задача = к && к.task;
+  const занято = задача && (задача.state === "queued" || задача.state === "running");
+  кнопка.disabled = !к || Boolean(занято);
+  if (!к) {
+    подсказка.textContent = "Выберите конфигурацию в сайдбаре, чтобы удалить её базу и пространство имён.";
+  } else if (занято) {
+    подсказка.textContent = "Сначала дождитесь или остановите сборку «" + (к.title || к.id) + "».";
+  } else {
+    подсказка.textContent = "Удалит данные конфигурации «" + (к.title || к.id) +
+      "», пространство «" + (к.ns || к.id) + "» и запись в реестре. Без восстановления.";
+  }
+}
+
+async function удалитьВыбраннуюКонфигурацию() {
+  const к = выбраннаяКонфигурация;
+  if (!к) {
+    сказать("Сначала выберите конфигурацию в сайдбаре.", "плохо");
+    return;
+  }
+  const подсказка = document.getElementById("подсказкаУдаления");
+  const подтверждение = prompt(
+    "Безвозвратно удалить конфигурацию и все её данные?\n" +
+    "Конфигурация: " + (к.title || к.id) + "\n" +
+    "Пространство: " + (к.ns || к.id) + "\n" +
+    "База: " + (к.db || "graph1c") + "\n\n" +
+    "Для подтверждения введите ID: " + к.id,
+    ""
+  );
+  if (подтверждение === null) return;
+  if (подтверждение.trim() !== к.id) {
+    сказать("Удаление отменено: введённый ID не совпал.", "плохо");
+    return;
+  }
+  const кнопка = document.getElementById("удалитьБазу");
+  кнопка.disabled = true;
+  if (подсказка) подсказка.textContent = "Удаляю «" + (к.title || к.id) + "»...";
+  try {
+    await запрос("/api/configs/" + encodeURIComponent(к.id), {method: "DELETE"});
+    сказать("удалена конфигурация: " + (к.title || к.id), "хорошо");
+    if (таймерСборки) {
+      clearTimeout(таймерСборки);
+      таймерСборки = null;
+    }
+    выбраннаяКонфигурация = null;
+    активнаяКонфигурация = "";
+    if (подсказка) подсказка.textContent = "Конфигурация удалена.";
+    const данные = await загрузитьСписокКонфигураций();
+    if (данные) {
+      выбраннаяКонфигурация = данные.configs.find(k => k.id === данные.active) || null;
+      активнаяКонфигурация = данные.active || "";
+    }
+    обновитьКнопкуУдаления();
+    загрузитьСтатистикуБД();
+    обновитьСписок();
+  } catch (ошибка) {
+    сказать("не удалось удалить: " + ошибка.message, "плохо");
+    if (подсказка) подсказка.textContent = "Ошибка удаления: " + ошибка.message;
+  } finally {
+    кнопка.disabled = false;
+    обновитьКнопкуУдаления();
+  }
+}
+
 async function выбратьКонфигурацию(к) {
   try {
     await запрос("/api/configs/" + encodeURIComponent(к.id) + "/select", {method: "POST"});
     выбраннаяКонфигурация = к;
     активнаяКонфигурация = к.id;
+    обновитьКнопкуУдаления();
     режимНовой = false;
     скрытьФормуНовой();
     // После select панель работает с другим пространством: старые счётчики
@@ -1287,6 +1376,7 @@ document.getElementById("добавитьКонфигурацию").addEventList
 document.getElementById("отменитьКонфигурацию").addEventListener("click", скрытьФормуНовой);
 document.getElementById("сохранить").addEventListener("click", сохранитьНастройки);
 document.getElementById("построитьГраф").addEventListener("click", построитьГраф);
+document.getElementById("удалитьБазу").addEventListener("click", удалитьВыбраннуюКонфигурацию);
 (async function () {
   const данные = await загрузитьСписокКонфигураций();
   if (режимНовой) {
