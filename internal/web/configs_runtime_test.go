@@ -1,0 +1,79 @@
+package web
+
+import (
+	"path/filepath"
+	"strings"
+	"testing"
+
+	"graph1c/internal/configs"
+)
+
+func newTestManager(t *testing.T) (*МенеджерКонфигураций, string) {
+	t.Helper()
+	путь := filepath.Join(t.TempDir(), configs.ИмяФайла)
+	реестр := configs.Реестр{
+		Версия: configs.ТекущаяВерсия,
+		Конфигурации: []configs.Конфигурация{
+			{ID: "ut10", Название: "УТ 10", Пространство: "ut10", База: "graph1c", Выгрузка: "C:\\ut10"},
+			{ID: "ut11", Название: "УТ 11", Пространство: "ut11", База: "graph1c", Выгрузка: "C:\\ut11"},
+		},
+	}
+	if err := configs.Сохранить(путь, реестр); err != nil {
+		t.Fatal(err)
+	}
+	м, err := НовыйМенеджерКонфигураций(путь, "127.0.0.1:8000", "root", "root", configs.БазаПоУмолчанию, "C:\\по-умолчанию")
+	if err != nil {
+		t.Fatal(err)
+	}
+	return м, путь
+}
+
+func TestРазрешитьДляMCPБезIDПриНесколькихКонфигурациях(t *testing.T) {
+	м, _ := newTestManager(t)
+	_, _, err := м.РазрешитьДляMCP("")
+	if err == nil {
+		t.Fatal("ожидалась ошибка: config_id обязателен")
+	}
+	for _, часть := range []string{"config_id", "ut10", "ut11"} {
+		if !strings.Contains(err.Error(), часть) {
+			t.Fatalf("в ошибке нет %q: %v", часть, err)
+		}
+	}
+}
+
+func TestРазрешитьДляMCPСID(t *testing.T) {
+	м, _ := newTestManager(t)
+	клиент, каталог, err := м.РазрешитьДляMCP("ut11")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if клиент == nil {
+		t.Fatal("хранилище не создано")
+	}
+	if каталог != "C:\\ut11" {
+		t.Fatalf("каталог выгрузки: %q", каталог)
+	}
+	if _, _, err := м.РазрешитьДляMCP("нет-такой"); err == nil {
+		t.Fatal("ожидалась ошибка о неизвестной конфигурации")
+	}
+}
+
+func TestДобавлениеПодставляетВыгрузкуПоУмолчанию(t *testing.T) {
+	м, _ := newTestManager(t)
+	к, err := м.Добавить(configs.Конфигурация{ID: "ut12", Название: "УТ 12"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if к.Пространство != "ut12" || к.База != configs.БазаПоУмолчанию {
+		t.Fatalf("умолчания не подставлены: %+v", к)
+	}
+	if к.Выгрузка != "C:\\по-умолчанию" {
+		t.Fatalf("выгрузка по умолчанию не подставлена: %q", к.Выгрузка)
+	}
+	if err := м.УстановитьАктивный("ut12"); err != nil {
+		t.Fatal(err)
+	}
+	if инициал, err := м.РазрешитьID(""); err != nil || инициал != "ut12" {
+		t.Fatalf("активная конфигурация: %q, %v", инициал, err)
+	}
+}
