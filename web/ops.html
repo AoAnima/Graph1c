@@ -1287,8 +1287,21 @@ document.getElementById("добавитьКонфигурацию").addEventList
 document.getElementById("отменитьКонфигурацию").addEventListener("click", скрытьФормуНовой);
 document.getElementById("сохранить").addEventListener("click", сохранитьНастройки);
 document.getElementById("построитьГраф").addEventListener("click", построитьГраф);
-загрузитьСписокКонфигураций();
-if (режимНовой) показатьФормуНовой();
+(async function () {
+  const данные = await загрузитьСписокКонфигураций();
+  if (режимНовой) {
+    показатьФормуНовой();
+    return;
+  }
+  // После перезагрузки страницы задача продолжается на сервере: подхватываем её
+  // по id из активной конфигурации, чтобы журнал снова показывал этапы.
+  const активная = данные && данные.configs
+    ? данные.configs.find(k => k.id === данные.active)
+    : null;
+  if (активная && активная.task && (активная.task.state === "queued" || активная.task.state === "running")) {
+    следитьЗаСборкой(активная.task.id);
+  }
+})();
 
 </script>
 
