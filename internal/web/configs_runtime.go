@@ -328,8 +328,8 @@ func (м *МенеджерКонфигураций) Удалить(id string) er
 	_, _ = хранилище.Выполнить("DELETE cfg_call; DELETE cfg_method; DELETE cfg_declaration; DELETE cfg_module; DELETE cfg_use; DELETE cfg_ref; DELETE cfg_property; DELETE cfg_right; DELETE cfg_form; DELETE cfg_object;")
 	// Явно сносим базу внутри пространства: REMOVE NAMESPACE уберёт и её, но
 	// отдельный REMOVE DATABASE делает намерение кнопки «Удалить базу» точным.
-	_, _ = хранилище.Выполнить("REMOVE DATABASE `" + база + "`;")
-	_, _ = хранилище.Выполнить("REMOVE NAMESPACE IF EXISTS `" + к.Пространство + "`;")
+	_, _ = хранилище.Выполнить("REMOVE DATABASE " + store.Идентификатор(база) + ";")
+	_, _ = хранилище.Выполнить("REMOVE NAMESPACE IF EXISTS " + store.Идентификатор(к.Пространство) + ";")
 
 	м.мьютекс.Lock()
 	defer м.мьютекс.Unlock()
