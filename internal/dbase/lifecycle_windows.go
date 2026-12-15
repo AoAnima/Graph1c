@@ -17,23 +17,34 @@ import (
 )
 
 var (
-	ядроДлл                = syscall.NewLazyDLL("kernel32.dll")
-	процСоздатьJob         = ядроДлл.NewProc("CreateJobObjectW")
-	процНастроитьJob       = ядроДлл.NewProc("SetInformationJobObject")
-	процНазначитьJob       = ядроДлл.NewProc("AssignProcessToJobObject")
-	процОткрытьПроцесс     = ядроДлл.NewProc("OpenProcess")
-	процЗавершитьПроцесс   = ядроДлл.NewProc("TerminateProcess")
-	процИмяПроцесса        = ядроДлл.NewProc("QueryFullProcessImageNameW")
-	процВремяПроцесса      = ядроДлл.NewProc("GetProcessTimes")
+	ядроДлл              = syscall.NewLazyDLL("kernel32.dll")
+	процСоздатьJob       = ядроДлл.NewProc("CreateJobObjectW")
+	процНастроитьJob     = ядроДлл.NewProc("SetInformationJobObject")
+	процНазначитьJob     = ядроДлл.NewProc("AssignProcessToJobObject")
+	процОткрытьПроцесс   = ядроДлл.NewProc("OpenProcess")
+	процЗавершитьПроцесс = ядроДлл.NewProc("TerminateProcess")
+	процИмяПроцесса      = ядроДлл.NewProc("QueryFullProcessImageNameW")
+	процВремяПроцесса    = ядроДлл.NewProc("GetProcessTimes")
 )
 
 const (
-	доступЗапросОграниченный = 0x1000
-	доступЗавершение         = 0x0001
-	доступСинхронизация      = 0x00100000
-	классРасширенныйЛимит    = 9
+	доступЗапросОграниченный  = 0x1000
+	доступЗавершение          = 0x0001
+	доступСинхронизация       = 0x00100000
+	классРасширенныйЛимит     = 9
 	лимитЗавершитьПриЗакрытии = 0x00002000
+	созданиеБезОкна           = 0x08000000 // CREATE_NO_WINDOW
 )
+
+// скрытьКонсоль убирает чёрное окно SurrealDB. Иначе консольный процесс,
+// запущенный из трей-приложения без консоли, получает собственное окно: стоит
+// его закрыть — SurrealDB получает CTRL_CLOSE и гасится посреди сборки графа.
+func скрытьКонсоль(команда *exec.Cmd) {
+	if команда.SysProcAttr == nil {
+		команда.SysProcAttr = &syscall.SysProcAttr{}
+	}
+	команда.SysProcAttr.CreationFlags |= созданиеБезОкна
+}
 
 type jobObjectBasicLimitInformation struct {
 	PerProcessUserTimeLimit int64
@@ -280,7 +291,6 @@ func путиРавны(а, б string) bool {
 	нормБ := strings.ToLower(filepath.Clean(strings.TrimSpace(б)))
 	return нормА == нормБ
 }
-
 
 // закрытьJobОбъект закрывает handle Job Object.
 func закрытьJobОбъект(job uintptr) {

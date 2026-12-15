@@ -26,6 +26,10 @@ func путьБлокировки(каталогДанных string) string {
 	return filepath.Join(каталогДанных, "runner-db.lock.json")
 }
 
+// скрытьКонсоль на не-Windows ничего не делает: там runner запускается обычным
+// процессом, и отдельного окна терминала не возникает.
+func скрытьКонсоль(команда *exec.Cmd) {}
+
 func записатьБлокировку(параметры Параметры, pid int) error {
 	метаданные := МетаданныеБлокировки{PID: pid, Исполняемый: параметры.Бинарь, Адрес: параметры.Адрес, Данные: параметры.Данные, ЗапущенUnix: time.Now().Unix()}
 	данные, ошибка := json.MarshalIndent(метаданные, "", "  ")
@@ -52,11 +56,13 @@ func прочитатьБлокировку(каталогДанных string) (
 	return метаданные, nil
 }
 
-func удалитьБлокировку(каталогДанных string) { _ = os.Remove(путьБлокировки(каталогДанных)) }
+func удалитьБлокировку(каталогДанных string) {
+	_ = os.Remove(путьБлокировки(каталогДанных))
+}
 
-func создатьJobОбъект() (uintptr, error)               { return 0, nil }
+func создатьJobОбъект() (uintptr, error)                  { return 0, nil }
 func назначитьПроцессВJob(_ uintptr, _ *os.Process) error { return nil }
-func закрытьJobОбъект(_ uintptr)                         {}
+func закрытьJobОбъект(_ uintptr)                          {}
 
 func процессЖив(pid int) bool {
 	if pid <= 0 {
