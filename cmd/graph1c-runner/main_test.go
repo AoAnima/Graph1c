@@ -44,7 +44,7 @@ func TestИнструментыMCPТребуютConfigID(t *testing.T) {
 	if err := configs.Сохранить(путь, реестр); err != nil {
 		t.Fatal(err)
 	}
-	менеджер, err := web.НовыйМенеджерКонфигураций(путь, "127.0.0.1:8000", "root", "root", configs.БазаПоУмолчанию, "")
+	менеджер, err := web.НовыйМенеджерКонфигураций(&configs.Файл{Путь: путь}, "127.0.0.1:8000", "root", "root", configs.БазаПоУмолчанию, "")
 	if err != nil {
 		t.Fatal(err)
 	}

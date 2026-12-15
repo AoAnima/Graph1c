@@ -20,6 +20,13 @@ func (п *Панель) применитьКонфигурациюЗапроса
 	if п.менеджерКонфигураций == nil {
 		return nil
 	}
+	// Пустой реестр — нормальное состояние свежей базы. Панель продолжает
+	// показывать служебное пространство graph1c и не засыпает журнал
+	// ошибками раз в секунду. Явно заданный config_id всё равно должен
+	// проверяться и давать честную ошибку.
+	if configIDИзЗапроса(r) == "" && len(п.менеджерКонфигураций.Список()) == 0 {
+		return nil
+	}
 	id, err := п.менеджерКонфигураций.РазрешитьID(configIDИзЗапроса(r))
 	if err != nil {
 		return err
@@ -81,18 +88,18 @@ func (п *Панель) зарегистрироватьAPIКонфигурац�
 			return
 		}
 		var тело struct {
-			ID      string `json:"id"`
-			Title   string `json:"title"`
-			Dump    string `json:"dump"`
-			NS      string `json:"ns"`
-			DB      string `json:"db"`
-			Server  string `json:"server"`
-			Ref     string `json:"ref"`
-			User1C  string `json:"user1c"`
-			Password string `json:"password1c"`
-			V8Path  string `json:"v8path"`
-			DumpDir string `json:"dumpDir"`
-			DumpMode string `json:"dumpMode"`
+			ID         string `json:"id"`
+			Title      string `json:"title"`
+			Dump       string `json:"dump"`
+			NS         string `json:"ns"`
+			DB         string `json:"db"`
+			Server     string `json:"server"`
+			Ref        string `json:"ref"`
+			User1C     string `json:"user1c"`
+			Password   string `json:"password1c"`
+			V8Path     string `json:"v8path"`
+			DumpDir    string `json:"dumpDir"`
+			DumpMode   string `json:"dumpMode"`
 			UpdateMode string `json:"updateMode"`
 		}
 		if err := json.NewDecoder(r.Body).Decode(&тело); err != nil {
@@ -123,14 +130,14 @@ func (п *Панель) зарегистрироватьAPIКонфигурац�
 			}
 		}
 		задача, err := п.менеджерКонфигураций.ПоставитьСборку(конфигурация.ID, ПараметрыСборки{
-			Дамп:             тело.Dump,
-			Сервер1С:         тело.Server,
-			База1С:           тело.Ref,
-			Пользователь1С:   тело.User1C,
-			Пароль1С:         тело.Password,
-			ПутьКПлатформе1С: тело.V8Path,
+			Дамп:              тело.Dump,
+			Сервер1С:          тело.Server,
+			База1С:            тело.Ref,
+			Пользователь1С:    тело.User1C,
+			Пароль1С:          тело.Password,
+			ПутьКПлатформе1С:  тело.V8Path,
 			КаталогВыгрузки1С: тело.DumpDir,
-			РежимВыгрузки1С:  тело.DumpMode,
+			РежимВыгрузки1С:   тело.DumpMode,
 			РежимОбновления1С: тело.UpdateMode,
 		})
 		if err != nil {
