@@ -423,7 +423,13 @@ func (ф *фейкМетоды) ответ(t *testing.T, запрос string) st
 	case strings.Contains(запрос, "FROM cfg_call") && strings.Contains(запрос, "WHERE in ="):
 		return ответJSON(ф.вызовыВнутри)
 	case strings.Contains(запрос, "FROM cfg_call"):
-		return ответJSON(ф.вызовы)
+		var итог []map[string]any
+		for _, в := range ф.вызовы {
+			if подходитПоМодулю(запрос, в) {
+				итог = append(итог, в)
+			}
+		}
+		return ответJSON(итог)
 	case strings.Contains(запрос, "FROM cfg_form_event"):
 		return ответJSON(ф.события)
 	default:
@@ -603,7 +609,11 @@ func TestCfgMethodCard_ФильтрЛимитИСчётчики(t *testing.T) {
 		{"path": "Documents/ЗаказПокупателя/Ext/ObjectModule.bsl", "owner": "Документ.ЗаказПокупателя"},
 		{"path": "Catalogs/Контрагенты/Ext/ObjectModule.bsl", "owner": "Справочник.Контрагенты"},
 	}
-	г, _ := серверБазы(t, func(запрос string) string { return ф.ответ(t, запрос) })
+	ф.вызовы = []map[string]any{
+		{"object": "Документ.ЗаказПокупателя", "path": "Documents/ЗаказПокупателя/Ext/ObjectModule.bsl", "n": 3},
+		{"object": "Справочник.Контрагенты", "path": "Catalogs/Контрагенты/Ext/ObjectModule.bsl", "n": 7},
+	}
+	г, журнал := серверБазы(t, func(запрос string) string { return ф.ответ(t, запрос) })
 
 	рез, err := г.cfgMethodCard(context.Background(), map[string]any{
 		"name": "ОбработкаЗаполнения", "object": "Документ.ЗаказПокупателя", "limit": 1,
@@ -613,8 +623,9 @@ func TestCfgMethodCard_ФильтрЛимитИСчётчики(t *testing.T) {
 	}
 	текст := текстИзРезультата(t, рез.Content[0].Text, рез.IsError)
 	for _, ждём := range []string{
-		"объявлений: 2", "объектов-владельцев: 1",
+		"вызовов: 3", "объявлений: 2", "объектов-владельцев: 1",
 		"### Где объявлен (показано 1 из 2)",
+		"### Вызывается из модулей (показано 1)",
 		"total=2, shown=1, truncated=true — увеличьте `limit` или `full=true`.",
 	} {
 		if !strings.Contains(текст, ждём) {
@@ -626,6 +637,18 @@ func TestCfgMethodCard_ФильтрЛимитИСчётчики(t *testing.T) {
 	}
 	if strings.Contains(текст, "Catalogs/Контрагенты") {
 		t.Errorf("чужой объект попал в отфильтрованную карточку:\n%s", текст)
+	}
+	нашёлНаправление := false
+	for _, з := range журнал() {
+		if strings.Contains(з, "FROM cfg_call") && strings.Contains(з, "WHERE in =") {
+			t.Errorf("карточка ищет не те вызовы (in вместо out): %s", з)
+		}
+		if strings.Contains(з, "FROM cfg_call") && strings.Contains(з, "WHERE out =") {
+			нашёлНаправление = true
+		}
+	}
+	if !нашёлНаправление {
+		t.Errorf("карточка не искала места вызова по out: %v", журнал())
 	}
 }
 

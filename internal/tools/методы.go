@@ -317,17 +317,28 @@ func (г *Граф) cfgMethodCard(ctx context.Context, args map[string]any) (*mc
 		builtin = методы[0].Builtin
 	}
 	if фильтрЗадан {
-		// declared в узле метода — глобальный счётчик по всей конфигурации;
-		// при фильтре считаем объявления только в выбранных модулях.
-		var итог []struct {
+		// declared/calls в узле метода — глобальные счётчики по всей
+		// конфигурации; при фильтре считаем только в выбранных модулях.
+		var итогОбъявлений []struct {
 			N int `json:"n"`
 		}
 		if err := г.к.ЗначениеКонтекст(ctx, fmt.Sprintf(
 			"SELECT count() AS n FROM cfg_declaration WHERE method = %s%s GROUP ALL",
-			куда, допМодуль), &итог); err == nil {
+			куда, допМодуль), &итогОбъявлений); err == nil {
 			объявлено = 0
-			if len(итог) > 0 {
-				объявлено = итог[0].N
+			if len(итогОбъявлений) > 0 {
+				объявлено = итогОбъявлений[0].N
+			}
+		}
+		var итогВызовов []struct {
+			N int `json:"n"`
+		}
+		if err := г.к.ЗначениеКонтекст(ctx, fmt.Sprintf(
+			"SELECT count() AS n FROM cfg_call WHERE out = %s%s AND module.owner != NONE GROUP ALL",
+			куда, допМодуль), &итогВызовов); err == nil {
+			вызовов = 0
+			if len(итогВызовов) > 0 {
+				вызовов = итогВызовов[0].N
 			}
 		}
 	}
@@ -415,7 +426,7 @@ func (г *Граф) cfgMethodCard(ctx context.Context, args map[string]any) (*mc
 	}
 	if err := г.к.ЗначениеКонтекст(ctx, fmt.Sprintf(
 		"SELECT module.owner.key AS object, module.path AS path, count() AS n "+
-			"FROM cfg_call WHERE in = %s%s AND module.owner != NONE "+
+			"FROM cfg_call WHERE out = %s%s AND module.owner != NONE "+
 			"GROUP BY object, path ORDER BY n DESC LIMIT %d",
 		куда, допМодуль, лимитВызовов), &вызовы); err == nil && len(вызовы) > 0 {
 		fmt.Fprintf(&b, "\n### Вызывается из модулей (показано %d)\n", len(вызовы))
