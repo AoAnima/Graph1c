@@ -78,12 +78,17 @@ func (г *Граф) Инструменты() []*mcp.Tool {
 			Name:  "cfg_method_find",
 			Title: "Найти метод",
 			Description: "Ищет процедуру или функцию по имени. Сортирует по числу мест " +
-				"вызова, поэтому сверху оказываются самые используемые.",
+				"вызова, поэтому сверху оказываются самые используемые. Имя можно дать " +
+				"с квалификатором (Документ.ЗаказНаРаскрой.ОбработкаЗаполнения, " +
+				"ОбщийМодуль.Имя.Метод или Модуль.Метод): префикс становится фильтром " +
+				"object/module, а поиск идёт по короткому имени.",
 			InputSchema: &mcp.Schema{
 				Type: "object",
 				Properties: map[string]*mcp.Prop{
-					"q":     {Type: "string", Description: "Подстрока имени метода"},
-					"limit": {Type: "integer", Description: "Сколько вернуть", Default: 20, Minimum: f(1), Maximum: f(200)},
+					"q":      {Type: "string", Description: "Имя метода или его часть; можно с квалификатором"},
+					"object": {Type: "string", Description: "Фильтр по объекту-владельцу модулей: Документ.ЗаказПокупателя"},
+					"module": {Type: "string", Description: "Фильтр по пути/имени модуля: Documents/ЗаказПокупателя/Ext/ObjectModule.bsl"},
+					"limit":  {Type: "integer", Description: "Сколько вернуть", Default: 20, Minimum: f(1), Maximum: f(200)},
 				},
 				Required: []string{"q"},
 			},
@@ -93,13 +98,18 @@ func (г *Граф) Инструменты() []*mcp.Tool {
 			Name:  "cfg_method_card",
 			Title: "Карточка метода",
 			Description: "Возвращает метод по имени: число мест вызова, где он объявлен " +
-				"(модуль, вид модуля, строка) и из каких модулей вызывается. Это то, " +
-				"что нужно, чтобы понять, где менять метод и кто сломается.",
+				"(объект, модуль, строка, вид), кто его вызывает и к каким событиям/командам " +
+				"форм он привязан. Если одноимённых объявлений несколько и не задан " +
+				"object/module, по умолчанию отдаётся компактная сводка владельцев, " +
+				"примеров и подсказка; полный список — full=true или явный limit.",
 			InputSchema: &mcp.Schema{
 				Type: "object",
 				Properties: map[string]*mcp.Prop{
-					"name":  {Type: "string", Description: "Имя процедуры или функции"},
-					"limit": {Type: "integer", Description: "Сколько объявлений и модулей показать", Default: 30, Minimum: f(1), Maximum: f(500)},
+					"name":   {Type: "string", Description: "Имя метода; можно с квалификатором вида Документ.ЗаказПокупателя.ОбработкаЗаполнения"},
+					"object": {Type: "string", Description: "Фильтр по объекту-владельцу модулей"},
+					"module": {Type: "string", Description: "Фильтр по пути/имени модуля"},
+					"full":   {Type: "boolean", Description: "Показать полный список объявлений без сводки", Default: false},
+					"limit":  {Type: "integer", Description: "Сколько объявлений и вызывающих модулей показать", Default: 30, Minimum: f(1), Maximum: f(500)},
 				},
 				Required: []string{"name"},
 			},
@@ -141,15 +151,17 @@ func (г *Граф) Инструменты() []*mcp.Tool {
 		{
 			Name:  "cfg_object_code",
 			Title: "Методы, шапки и вызовы объекта",
-			Description: "Возвращает объявленные процедуры и функции объекта (или одного модуля): " +
-				"имя, вид, диапазон строк (line..end_line, размер lines), Экспорт, директиву, " +
-				"комментарий-шапку, метки #задача, сигнатуру и вызываемые методы (внутренние и внешние).",
+			Description: "Возвращает объявленные процедуры и функции объекта (или одного модуля) " +
+				"компактно, по модулям: имя, вид, диапазон строк, Экспорт, метки #задача, " +
+				"привязку к форме и комментарий-шапку. full=true — прежний JSON с сигнатурами " +
+				"и списками внутренних/внешних вызовов. Ответ ограничен limit (total/shown/truncated).",
 			InputSchema: &mcp.Schema{
 				Type: "object",
 				Properties: map[string]*mcp.Prop{
 					"key":         {Type: "string", Description: "Ключ вида: Документ.ЗаказПокупателя или ОбщийМодуль.ОбщегоНазначения"},
 					"module":      {Type: "string", Description: "Опциональный фильтр по пути/имени модуля: ObjectModule.bsl"},
 					"export_only": {Type: "boolean", Description: "Показывать только экспортные методы", Default: false},
+					"full":        {Type: "boolean", Description: "Вернуть JSON с сигнатурами, комментариями и вызовами", Default: false},
 					"limit":       {Type: "integer", Description: "Сколько методов вернуть", Default: 200, Minimum: f(1), Maximum: f(1000)},
 				},
 				Required: []string{"key"},
@@ -176,15 +188,22 @@ func (г *Граф) Инструменты() []*mcp.Tool {
 		{
 			Name:  "cfg_object_summary",
 			Title: "Сводный паспорт работы объекта (за 1 вызов)",
-			Description: "Объясняющий паспорт для любого объекта (Отчёт, Обработка, Документ, Справочник, " +
-				"Регистр, ОбщийМодуль): назначение и подсистемы, реквизиты/ТЧ/измерения/формы/СКД, " +
-				"читаемые запросами и СКД таблицы (без полного SQL), доработки #задача, связи cfg_ref/cfg_use " +
-				"и компактная карта методов (размеры, шапки, Экспорт, кто кого вызывает).",
+			Description: "Компактный паспорт объекта (Отчёт, Обработка, Документ, Справочник, " +
+				"Регистр, ОбщийМодуль): назначение, состав (реквизиты, ТЧ, измерения, ресурсы, формы, " +
+				"значения перечислений), движения и ввод на основании из cfg_ref, доработки #задача, " +
+				"запросы/читателей и карту методов. По умолчанию mode=brief с бюджетом 6000 символов; " +
+				"mode=full — до 30000 и включает права/RLS, события форм и виртуальные таблицы. " +
+				"Секции выбираются через sections. Состав полный по видам (total/shown/truncated, Kinds); " +
+				"источник истины состава — cfg_object_members. format=json отдаёт отфильтрованные секции без бюджета.",
 			InputSchema: &mcp.Schema{
 				Type: "object",
 				Properties: map[string]*mcp.Prop{
-					"key":   {Type: "string", Description: "Ключ объекта: Отчеты.АнализДоступностиТоваровНаСкладах, Обработка.АРМ_Логист, Документ.ЗаказПокупателя"},
-					"limit": {Type: "integer", Description: "Ограничение строк в секциях связей и методов", Default: 40, Minimum: f(1), Maximum: f(200)},
+					"key":       {Type: "string", Description: "Ключ объекта: Отчеты.АнализДоступностиТоваровНаСкладах, Обработка.АРМ_Логист, Документ.ЗаказПокупателя"},
+					"mode":      {Type: "string", Enum: []string{"brief", "full"}, Description: "brief — компактный бюджет 6000 символов; full — до 30000 и все секции", Default: "brief"},
+					"sections":  {Type: "string", Description: "Список секций через запятую/пробел: object, movements, movers, based_on, special, members, refs, use, queries, readers, modules, tasks, methods, std_attrs, virt_tables, form_events, rights"},
+					"limit":     {Type: "integer", Description: "Ограничение строк/элементов в секциях связей, состава и методов", Default: 40, Minimum: f(1), Maximum: f(500)},
+					"max_chars": {Type: "integer", Description: "Бюджет ответа в символах (0 — 6000 для brief, 30000 для full)", Minimum: f(0), Maximum: f(200000)},
+					"format":    {Type: "string", Enum: []string{"md", "json"}, Description: "md — Markdown с бюджетом; json — структура с выбранными секциями без обрезки", Default: "md"},
 				},
 				Required: []string{"key"},
 			},
@@ -212,15 +231,21 @@ func (г *Граф) Инструменты() []*mcp.Tool {
 		{
 			Name:  "cfg_doc_flow",
 			Title: "Паспорт документа или регистра",
-			Description: "Сводная картина за один вызов: движения документа по регистрам " +
-				"(или какие документы двигают регистр), табличные части/измерения/ресурсы, " +
-				"ссылки, ввод на основании (BasedOn из XML), доработки с #задача, кто читает " +
-				"объект запросами и ключевые обработчики.",
+			Description: "Сводная картина документа или регистра за один вызов: движения по регистрам " +
+				"и регистраторы (из cfg_ref, без XML), ввод на основании, состав (реквизиты, ТЧ, " +
+				"измерения, ресурсы, формы), ссылки, кто читает запросами, доработки #задача и методы. " +
+				"По умолчанию mode=brief (бюджет 6000) с секциями movements и movers; mode=full — до 30000 " +
+				"и права/RLS, события форм, виртуальные таблицы. Секции — через sections; " +
+				"format=json отдаёт выбранные секции без бюджета.",
 			InputSchema: &mcp.Schema{
 				Type: "object",
 				Properties: map[string]*mcp.Prop{
-					"key":   {Type: "string", Description: "Ключ объекта: Документ.ЗаказПокупателя или РегистрНакопления.ТоварыНаСкладах"},
-					"limit": {Type: "integer", Description: "Ограничение строк в секциях связей", Default: 40, Minimum: f(1), Maximum: f(200)},
+					"key":       {Type: "string", Description: "Ключ объекта: Документ.ЗаказПокупателя или РегистрНакопления.ТоварыНаСкладах"},
+					"mode":      {Type: "string", Enum: []string{"brief", "full"}, Description: "brief — компактный бюджет 6000 символов; full — до 30000 и все секции", Default: "brief"},
+					"sections":  {Type: "string", Description: "Список секций через запятую/пробел: object, movements, movers, based_on, special, members, refs, use, queries, readers, modules, tasks, methods, std_attrs, virt_tables, form_events, rights"},
+					"limit":     {Type: "integer", Description: "Ограничение строк в секциях связей, состава и методов", Default: 40, Minimum: f(1), Maximum: f(500)},
+					"max_chars": {Type: "integer", Description: "Бюджет ответа в символах (0 — 6000 для brief, 30000 для full)", Minimum: f(0), Maximum: f(200000)},
+					"format":    {Type: "string", Enum: []string{"md", "json"}, Description: "md — Markdown с бюджетом; json — структура с выбранными секциями без обрезки", Default: "md"},
 				},
 				Required: []string{"key"},
 			},
@@ -229,16 +254,25 @@ func (г *Граф) Инструменты() []*mcp.Tool {
 		{
 			Name:  "cfg_method_source",
 			Title: "Исходный текст метода",
-			Description: "Возвращает исходный текст метода с номерами строк, комментариями и " +
-				"литералами из файла выгрузки (-cfg). Для одноимённых методов можно уточнить " +
-				"object или module. Если сервер запущен без -cfg — берёт очищенное тело из базы.",
+			Description: "Возвращает исходный текст метода с номерами строк из файла выгрузки (-cfg) " +
+				"или очищенное тело из базы без -cfg. В заголовке всегда line_start, line_end, " +
+				"total_lines, truncated и view. Короткий метод (≤120 строк и ≤10 тыс. символов) " +
+				"отдаётся целиком; длинный — первыми 120 строками/10 тыс. символов с явным truncated " +
+				"и подсказками full=true, from/to или view=outline (сигнатура, директива, комментарий, " +
+				"задачи, внутренние/внешние вызовы). При нескольких одноимённых объявлениях без " +
+				"object/module — компактный список объявлений. Для точного исходника с комментариями " +
+				"и литералами нужен -cfg.",
 			InputSchema: &mcp.Schema{
 				Type: "object",
 				Properties: map[string]*mcp.Prop{
-					"name":   {Type: "string", Description: "Имя метода"},
-					"object": {Type: "string", Description: "Ключ объекта: Документ.ЗаказПокупателя"},
-					"module": {Type: "string", Description: "Путь модуля: Documents/ЗаказПокупателя/Ext/ObjectModule.bsl"},
-					"around": {Type: "integer", Description: "Ограничение строк (0 — метод целиком при чтении с диска)", Default: 40, Minimum: f(0), Maximum: f(400)},
+					"name":   {Type: "string", Description: "Имя метода; можно с квалификатором Документ.ЗаказПокупателя.ОбработкаЗаполнения"},
+					"object": {Type: "string", Description: "Фильтр по объекту-владельцу модуля: Документ.ЗаказПокупателя"},
+					"module": {Type: "string", Description: "Фильтр по пути модуля: Documents/ЗаказПокупателя/Ext/ObjectModule.bsl"},
+					"view":   {Type: "string", Enum: []string{"body", "outline"}, Description: "body — текст метода; outline — паспорт: сигнатура, директива, комментарий, задачи, вызовы", Default: "body"},
+					"from":   {Type: "integer", Description: "Начальная строка метода (вместе с to); для длинных методов — окно", Minimum: f(0)},
+					"to":     {Type: "integer", Description: "Конечная строка метода", Minimum: f(0)},
+					"full":   {Type: "boolean", Description: "Полный текст метода (защитный потолок 1000 строк / 50 тыс. символов)", Default: false},
+					"around": {Type: "integer", Description: "Устаревшее, оставлено для совместимости; диапазон задавайте from/to", Default: 0, Minimum: f(0), Maximum: f(400)},
 				},
 				Required: []string{"name"},
 			},
@@ -247,15 +281,22 @@ func (г *Граф) Инструменты() []*mcp.Tool {
 		{
 			Name:  "cfg_method_search",
 			Title: "Поиск по телам методов",
-			Description: "Полнотекстовый поиск по телам методов (поле body). " +
-				"Ищет по словам в коде методов. Возвращает имя метода, модуль и " +
-				"фрагмент с совпадением. Нужен для поиска методов по логике, " +
-				"а не по имени.",
+			Description: "Поиск методов по коду, имени и комментариям-шапкам. mode=word (по умолчанию) — " +
+				"полнотекстовый по body плюс поиск по имени; если FTS ничего не нашёл, автоматически " +
+				"переключается на substring и сообщает режим. mode=substring — подстрока по имени/телу. " +
+				"mode=identifier — разбивает идентификатор по CamelCase (СрезПоследних → срез, последних) " +
+				"и ищет по имени, телу, комментариям и сигнатурам. Возвращает владельца, модуль, строку " +
+				"совпадения и сниппет ±context_lines; ответ ограничен max_chars и limit (total/shown/truncated).",
 			InputSchema: &mcp.Schema{
 				Type: "object",
 				Properties: map[string]*mcp.Prop{
-					"q":     {Type: "string", Description: "Слово или фраза для поиска в коде методов"},
-					"limit": {Type: "integer", Description: "Сколько методов вернуть", Default: 20, Minimum: f(1), Maximum: f(100)},
+					"q":             {Type: "string", Description: "Слово, подстрока или идентификатор для поиска в коде методов"},
+					"mode":          {Type: "string", Enum: []string{"word", "substring", "identifier"}, Description: "word — FTS по телу с fallback на substring; substring — подстрока; identifier — подслова CamelCase", Default: "word"},
+					"object":        {Type: "string", Description: "Фильтр по объекту-владельцу модулей"},
+					"module":        {Type: "string", Description: "Фильтр по пути/имени модуля"},
+					"context_lines": {Type: "integer", Description: "Строк контекста до и после совпадения в сниппете", Default: 3, Minimum: f(0), Maximum: f(10)},
+					"max_chars":     {Type: "integer", Description: "Бюджет Markdown-ответа в символах", Default: 5000, Minimum: f(500), Maximum: f(20000)},
+					"limit":         {Type: "integer", Description: "Сколько методов вернуть", Default: 20, Minimum: f(1), Maximum: f(100)},
 				},
 				Required: []string{"q"},
 			},
@@ -264,17 +305,21 @@ func (г *Граф) Инструменты() []*mcp.Tool {
 		{
 			Name:  "cfg_method_usage",
 			Title: "Где объявлен метод и где вызывается",
-			Description: "Первый вопрос при разборе вызова: где процедура или функция " +
-				"объявлена (объект, модуль, строка) и все места, где она вызывается, " +
-				"с объектом, модулем и номером строки. Имя можно дать с квалификатором, " +
-				"как пишут в коде: МаркетплейсыАПИ.СформироватьЗадания… — префикс " +
-				"отбрасывается, метод ищется по имени. Отвечает на вопрос «что " +
-				"сломается, если я это поменяю».",
+			Description: "Первый вопрос при разборе вызова: где процедура или функция объявлена " +
+				"(объект, модуль, строка) и все места, где она вызывается, с объектом, модулем, " +
+				"строкой и вызывающим методом (caller), плюс привязка к событиям/командам форм. " +
+				"Имя можно дать с квалификатором вида Документ.ЗаказПокупателя.ОбработкаЗаполнения " +
+				"или ОбщийМодуль.Имя.Метод: он становится фильтром object/module. При нескольких " +
+				"одноимённых объявлениях без фильтра и явного limit — компактная сводка владельцев " +
+				"и примеров; full=true или явный limit — полный список.",
 			InputSchema: &mcp.Schema{
 				Type: "object",
 				Properties: map[string]*mcp.Prop{
-					"name":  {Type: "string", Description: "Имя метода, можно с квалификатором модуля"},
-					"limit": {Type: "integer", Description: "Сколько мест вызова показать", Default: 100, Minimum: f(1), Maximum: f(2000)},
+					"name":   {Type: "string", Description: "Имя метода; можно с квалификатором"},
+					"object": {Type: "string", Description: "Фильтр по объекту-владельцу модулей"},
+					"module": {Type: "string", Description: "Фильтр по пути/имени модуля"},
+					"full":   {Type: "boolean", Description: "Показать полный список объявлений и мест вызова", Default: false},
+					"limit":  {Type: "integer", Description: "Сколько мест вызова показать", Default: 100, Minimum: f(1), Maximum: f(2000)},
 				},
 				Required: []string{"name"},
 			},
@@ -364,17 +409,18 @@ func (г *Граф) Инструменты() []*mcp.Tool {
 			Name:  "cfg_object_members",
 			Title: "Состав объекта и поиск по имени реквизита",
 			Description: "Два вопроса в одном инструменте. С key — состав объекта: " +
-				"реквизиты, измерения, ресурсы, табличные части, формы, значения " +
-				"перечислений с типами и синонимами. С member — обратный поиск: " +
-				"у каких объектов есть реквизит или измерение с таким именем. " +
-				"Нужен для вопросов о метаданных, которых не решают связи: что у " +
-				"объекта внутри и кто ещё такой же реквизит заводил.",
+				"реквизиты, реквизиты ТЧ, измерения, ресурсы, табличные части, формы, значения " +
+				"перечислений с типами и синонимами, сгруппированно по видам и компактно; " +
+				"total/shown/truncated показываются явно, full=true — JSON object/members/referenced_by. " +
+				"Это источник истины по составу для cfg_object_summary. С member — обратный поиск: " +
+				"у каких объектов есть реквизит или измерение с таким именем.",
 			InputSchema: &mcp.Schema{
 				Type: "object",
 				Properties: map[string]*mcp.Prop{
 					"key":    {Type: "string", Description: "Ключ вида: Документ.ЗаказПокупателя"},
 					"member": {Type: "string", Description: "Имя реквизита, измерения или ресурса — ищется по всей конфигурации"},
-					"limit":  {Type: "integer", Description: "Сколько найденных объектов при поиске по member", Default: 50, Minimum: f(1), Maximum: f(500)},
+					"full":   {Type: "boolean", Description: "Вернуть JSON object/members/referenced_by без группировки (при key)", Default: false},
+					"limit":  {Type: "integer", Description: "Сколько членов показать на вид при key (по умолчанию 500) или объектов при member (50)", Default: 500, Minimum: f(1), Maximum: f(500)},
 				},
 			},
 			Handler: г.cfgObjectMembers,

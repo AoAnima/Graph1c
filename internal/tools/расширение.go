@@ -45,6 +45,7 @@ func (г *Граф) cfgObjectCode(ctx context.Context, args map[string]any) (*mc
 	key = нормализоватьКлюч(key)
 	фильтрМодуля, _ := mcp.Args(args).String("module", "")
 	толькоЭкспорт := mcp.Args(args).Bool("export_only", false)
+	полный := mcp.Args(args).Bool("full", false)
 	limit, _ := mcp.Args(args).Int("limit", 200, 1, 1000)
 
 	итог, пояснение, сбой := г.собратьМетодыОбъекта(ctx, key, фильтрМодуля, толькоЭкспорт, limit)
@@ -55,11 +56,57 @@ func (г *Граф) cfgObjectCode(ctx context.Context, args map[string]any) (*mc
 		return mcp.TextResult(пояснение), nil
 	}
 
-	тело, err := json.MarshalIndent(итог, "", "  ")
-	if err != nil {
-		return mcp.ErrorResult("сериализация: %v", err), nil
+	var текст string
+	if полный {
+		тело, err := json.MarshalIndent(итог, "", "  ")
+		if err != nil {
+			return mcp.ErrorResult("сериализация: %v", err), nil
+		}
+		текст = fmt.Sprintf("### методы %s (%d)\n%s", key, len(итог), тело)
+	} else {
+		// Компактная группировка по модулям: имя, вид, экспорт, строки, задачи, шапка.
+		var b strings.Builder
+		fmt.Fprintf(&b, "## Методы %s (%d)\n", key, len(итог))
+		порядокМодулей := make([]string, 0, 4)
+		поМодулю := map[string][]методОбъекта{}
+		for _, м := range итог {
+			if _, ок := поМодулю[м.Path]; !ок {
+				порядокМодулей = append(порядокМодулей, м.Path)
+			}
+			поМодулю[м.Path] = append(поМодулю[м.Path], м)
+		}
+		for _, путь := range порядокМодулей {
+			fmt.Fprintf(&b, "\n### `%s` (%d)\n", путь, len(поМодулю[путь]))
+			for _, м := range поМодулю[путь] {
+				строка := fmt.Sprintf("- `%s` (%s", м.Name, м.Kind)
+				if м.Export {
+					строка += ", Экспорт"
+				}
+				if м.EndLine > м.Line {
+					строка += fmt.Sprintf(", стр. %d–%d (%d)", м.Line, м.EndLine, м.Lines)
+				} else {
+					строка += fmt.Sprintf(", стр. %d", м.Line)
+				}
+				строка += ")"
+				if len(м.Tasks) > 0 {
+					строка += " [" + strings.Join(м.Tasks, ", ") + "]"
+				}
+				if len(м.BoundToForm) > 0 {
+					строка += " | форма: " + strings.Join(м.BoundToForm, "; ")
+				}
+				if м.DocComment != "" {
+					строка += " — " + обрезатьРуны(strings.ReplaceAll(м.DocComment, "\n", " "), 100)
+				}
+				b.WriteString(строка + "\n")
+			}
+		}
+		if len(итог) >= limit {
+			fmt.Fprintf(&b, "\n> shown=%d по limit=%d, возможно truncated=true — увеличьте limit или `full=true` для сигнатур и вызовов.\n", len(итог), limit)
+		} else {
+			b.WriteString("\n> full=true — сигнатуры, комментарии и списки вызовов.\n")
+		}
+		текст = strings.TrimSpace(b.String())
 	}
-	текст := fmt.Sprintf("### методы %s (%d)\n%s", key, len(итог), тело)
 	if блок := секцияПредупреждений(строкиОшибки(сбой)); блок != "" {
 		текст += "\n\n" + блок
 	}
@@ -469,94 +516,125 @@ func (г *Граф) cfgModuleSource(ctx context.Context, args map[string]any) (*
 }
 
 // cfgDocFlow собирает сводный паспорт документа или регистра за один вызов.
+//
+// Движения берутся из cfg_ref (via='Движение'), ввод на основании — из cfg_ref
+// (via='НаОсновании'), XML-выгрузка не читается. Состав — без фильтра видов.
 func (г *Граф) cfgDocFlow(ctx context.Context, args map[string]any) (*mcp.ToolResult, error) {
 	key, err := mcp.Args(args).String("key", "")
 	if err != nil || key == "" {
 		return mcp.ErrorResult("key обязателен: например Документ.ЗаказПокупателя"), nil
 	}
 	key = нормализоватьКлюч(key)
-	limit, _ := mcp.Args(args).Int("limit", 40, 1, 200)
+	опц := разобратьОпцииПаспорта(args, 40)
+	limit := опц.Лимит
+	if сырые, _ := mcp.Args(args).String("sections", ""); strings.TrimSpace(сырые) == "" {
+		// Паспорт документа/регистра по умолчанию показывает движения и регистраторов.
+		опц.Секции["movements"] = true
+		опц.Секции["movers"] = true
+	}
 	куда := запись("cfg_object", key)
 
 	запросы := []string{
 		fmt.Sprintf("SELECT key, type, name, syn, kind, path, in_count, out_count, modules, defined, calls FROM cfg_object WHERE key = %s", кавычка(key)),
-		fmt.Sprintf("SELECT out.key AS register FROM cfg_ref WHERE in = %s AND via = 'Движение' ORDER BY register LIMIT %d", куда, limit),
-		fmt.Sprintf("SELECT in.key AS document FROM cfg_ref WHERE out = %s AND via = 'Движение' ORDER BY document LIMIT %d", куда, limit),
-		fmt.Sprintf("SELECT in.key AS from_obj, out.key AS to_obj, via, name FROM cfg_ref WHERE (in = %s OR out = %s) AND via IN ['НаОсновании', 'Подписка', 'Подсистема'] ORDER BY via, from_obj, to_obj LIMIT %d", куда, куда, limit),
-		fmt.Sprintf("SELECT kind, name, syn, type, comment FROM cfg_member WHERE object = %s AND (kind IN ['ТабличнаяЧасть', 'Измерение', 'Ресурс', 'Форма'] OR comment != '') ORDER BY kind, name LIMIT %d", куда, limit),
-		fmt.Sprintf("SELECT in.key AS owner, via, name AS member FROM cfg_ref WHERE out = %s AND via NOT IN ['Движение', 'НаОсновании', 'Подписка', 'Подсистема'] ORDER BY owner, via LIMIT %d", куда, limit),
-		fmt.Sprintf("SELECT out.key AS target, via, name AS member FROM cfg_ref WHERE in = %s AND via NOT IN ['Движение', 'НаОсновании', 'Подписка', 'Подсистема'] ORDER BY target, via LIMIT %d", куда, limit),
-		fmt.Sprintf("SELECT in.key AS caller, via, places FROM cfg_use WHERE out = %s ORDER BY places DESC, caller LIMIT %d", куда, limit),
-		fmt.Sprintf("SELECT out.key AS callee, via, places FROM cfg_use WHERE in = %s ORDER BY places DESC, callee LIMIT %d", куда, limit),
-		fmt.Sprintf("SELECT path, kind FROM cfg_module WHERE owner = %s ORDER BY kind, path", куда),
+	}
+	добавить := func(запрос string) int {
+		запросы = append(запросы, запрос)
+		return len(запросы) - 1
+	}
+	iДвижения, iРегистраторы, iОсобые, iЧлены, iСсылкиВх, iСсылкиИсх, iВызовыВх, iВызовыИсх, iМодули := -1, -1, -1, -1, -1, -1, -1, -1, -1
+	if опц.Секции["movements"] {
+		iДвижения = добавить(fmt.Sprintf("SELECT out.key AS register FROM cfg_ref WHERE in = %s AND via = 'Движение' ORDER BY register LIMIT %d", куда, limit))
+	}
+	if опц.Секции["movers"] {
+		iРегистраторы = добавить(fmt.Sprintf("SELECT in.key AS document FROM cfg_ref WHERE out = %s AND via = 'Движение' ORDER BY document LIMIT %d", куда, limit))
+	}
+	if опц.Секции["based_on"] {
+		iОсобые = добавить(fmt.Sprintf("SELECT in.key AS from_obj, out.key AS to_obj, via, name FROM cfg_ref WHERE (in = %s OR out = %s) AND via IN ['НаОсновании', 'Подписка', 'Подсистема'] ORDER BY via, from_obj, to_obj LIMIT %d", куда, куда, limit))
+	}
+	if опц.Секции["members"] {
+		iЧлены = добавить(fmt.Sprintf("SELECT kind, name, syn, type, comment FROM cfg_member WHERE object = %s ORDER BY kind, name", куда))
+	}
+	if опц.Секции["refs"] {
+		iСсылкиВх = добавить(fmt.Sprintf("SELECT in.key AS owner, via, name AS member FROM cfg_ref WHERE out = %s AND via NOT IN ['Движение', 'НаОсновании', 'Подписка', 'Подсистема'] ORDER BY owner, via LIMIT %d", куда, limit))
+		iСсылкиИсх = добавить(fmt.Sprintf("SELECT out.key AS target, via, name AS member FROM cfg_ref WHERE in = %s AND via NOT IN ['Движение', 'НаОсновании', 'Подписка', 'Подсистема'] ORDER BY target, via LIMIT %d", куда, limit))
+	}
+	if опц.Секции["use"] {
+		iВызовыВх = добавить(fmt.Sprintf("SELECT in.key AS caller, via, places FROM cfg_use WHERE out = %s ORDER BY places DESC, caller LIMIT %d", куда, limit))
+		iВызовыИсх = добавить(fmt.Sprintf("SELECT out.key AS callee, via, places FROM cfg_use WHERE in = %s ORDER BY places DESC, callee LIMIT %d", куда, limit))
+	}
+	if опц.Секции["modules"] {
+		iМодули = добавить(fmt.Sprintf("SELECT path, kind FROM cfg_module WHERE owner = %s ORDER BY kind, path", куда))
 	}
 	ответы, err := г.к.ВыполнитьКонтекст(ctx, strings.Join(запросы, ";\n"))
 	if err != nil {
 		return mcp.ErrorResult("запрос не выполнен: %v", err), nil
 	}
 
-	var movRows []struct {
-		Register string `json:"register"`
-	}
-	var docRows []struct {
-		Document string `json:"document"`
-	}
 	п := &паспортСекции{Key: key}
-	if len(ответы) > 0 {
-		п.предупредить("объект", декор(ответы[0].Result, &п.ObjRows))
+	если := func(i int, раздел string, dst any) {
+		if i >= 0 && i < len(ответы) {
+			п.предупредить(раздел, декор(ответы[i].Result, dst))
+		}
 	}
-	if len(ответы) > 1 {
-		п.предупредить("движения", декор(ответы[1].Result, &movRows))
-		for _, r := range movRows {
+	если(0, "объект", &п.ObjRows)
+	if iДвижения >= 0 && iДвижения < len(ответы) {
+		var движения []struct {
+			Register string `json:"register"`
+		}
+		п.предупредить("движения", декор(ответы[iДвижения].Result, &движения))
+		for _, r := range движения {
 			п.Movements = append(п.Movements, r.Register)
 		}
 	}
-	if len(ответы) > 2 {
-		п.предупредить("регистраторы", декор(ответы[2].Result, &docRows))
-		for _, r := range docRows {
+	if iРегистраторы >= 0 && iРегистраторы < len(ответы) {
+		var регистраторы []struct {
+			Document string `json:"document"`
+		}
+		п.предупредить("регистраторы", декор(ответы[iРегистраторы].Result, &регистраторы))
+		for _, r := range регистраторы {
 			п.Movers = append(п.Movers, r.Document)
 		}
 	}
-	if len(ответы) > 3 {
-		п.предупредить("особые связи", декор(ответы[3].Result, &п.SpecialRef))
-	}
-	if len(ответы) > 4 {
-		п.предупредить("состав", декор(ответы[4].Result, &п.Members))
-	}
-	if len(ответы) > 5 {
-		п.предупредить("входящие ссылки", декор(ответы[5].Result, &п.RefIn))
-	}
-	if len(ответы) > 6 {
-		п.предупредить("исходящие ссылки", декор(ответы[6].Result, &п.RefOut))
-	}
-	if len(ответы) > 7 {
-		п.предупредить("кто использует объект", декор(ответы[7].Result, &п.UseIn))
-	}
-	if len(ответы) > 8 {
-		п.предупредить("что использует объект", декор(ответы[8].Result, &п.UseOut))
-	}
-	if len(ответы) > 9 {
-		п.предупредить("модули", декор(ответы[9].Result, &п.Modules))
-	}
+	если(iОсобые, "особые связи", &п.SpecialRef)
+	если(iЧлены, "состав", &п.Members)
+	если(iСсылкиВх, "входящие ссылки", &п.RefIn)
+	если(iСсылкиИсх, "исходящие ссылки", &п.RefOut)
+	если(iВызовыВх, "кто использует объект", &п.UseIn)
+	если(iВызовыИсх, "что использует объект", &п.UseOut)
+	если(iМодули, "модули", &п.Modules)
 
-	п.Queries, err = г.чтоЧитаетОбъектЗапросами(ctx, key, limit)
-	п.предупредить("запросы объекта", err)
-	п.Readers, err = г.ктоЧитаетОбъектЗапросами(ctx, key, limit)
-	п.предупредить("читатели объекта", err)
-	if г.корень != "" && strings.HasPrefix(key, "Документ.") {
-		имяДок := strings.TrimPrefix(key, "Документ.")
-		п.BasedOn = прочитатьBasedOn(filepath.Join(г.корень, "Documents", имяДок+".xml"))
+	if опц.Секции["queries"] {
+		п.Queries, err = г.чтоЧитаетОбъектЗапросами(ctx, key, limit)
+		п.предупредить("запросы объекта", err)
 	}
-	методы, _, сбойМетодов := г.собратьМетодыОбъекта(ctx, key, "", false, 60)
-	п.Methods = методы
-	п.предупредить("методы", сбойМетодов)
-	пас, сбойСвойств := г.загрузитьПаспортСвойств(ctx, key)
-	п.предупредить("свойства объекта", сбойСвойств)
-	if пас != nil {
-		п.StdAttrs = СтандартныеРеквизиты(пас)
-		п.VirtTables = ВиртуальныеТаблицы(пас)
+	if опц.Секции["readers"] {
+		п.Readers, err = г.ктоЧитаетОбъектЗапросами(ctx, key, limit)
+		п.предупредить("читатели объекта", err)
 	}
-	return mcp.TextResult(рендерПаспортаMarkdown(п)), nil
+	if опц.Секции["methods"] || опц.Секции["tasks"] {
+		методы, _, сбойМетодов := г.собратьМетодыОбъекта(ctx, key, "", false, 60)
+		п.Methods = методы
+		п.предупредить("методы", сбойМетодов)
+	}
+	if опц.Секции["std_attrs"] || опц.Секции["virt_tables"] {
+		пас, сбойСвойств := г.загрузитьПаспортСвойств(ctx, key)
+		п.предупредить("свойства объекта", сбойСвойств)
+		if пас != nil {
+			п.StdAttrs = СтандартныеРеквизиты(пас)
+			п.VirtTables = ВиртуальныеТаблицы(пас)
+		}
+	}
+	if опц.Секции["form_events"] {
+		п.FormEvents, err = г.собратьСобытияФормОбъекта(ctx, key, limit)
+		п.предупредить("события форм", err)
+	}
+	if опц.Секции["rights"] {
+		п.Rights, err = г.праваОбъекта(ctx, key, 30)
+		п.предупредить("права объекта", err)
+	}
+	проставитьСвязиМету(п)
+	проставитьМету(п, опц)
+	return mcp.TextResult(рендерПаспорта(п, опц)), nil
 }
 
 // прочитатьBasedOn извлекает элементы <BasedOn><xr:Item>...</xr:Item></BasedOn>

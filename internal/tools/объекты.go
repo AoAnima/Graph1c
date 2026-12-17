@@ -363,7 +363,11 @@ func (г *Граф) cfgObjectMembers(ctx context.Context, args map[string]any) (
 	ключ, _ := mcp.Args(args).String("key", "")
 	ключ = нормализоватьКлюч(ключ)
 	член, _ := mcp.Args(args).String("member", "")
+	полный := mcp.Args(args).Bool("full", false)
 	лимит, _ := mcp.Args(args).Int("limit", 50, 1, 500)
+	if ключ != "" {
+		лимит, _ = mcp.Args(args).Int("limit", 500, 1, 500)
+	}
 
 	switch {
 	case ключ != "" && член != "":
@@ -371,28 +375,128 @@ func (г *Граф) cfgObjectMembers(ctx context.Context, args map[string]any) (
 			"key и member вместе не задаются: либо состав объекта, либо поиск по имени"), nil
 
 	case ключ != "":
-		запись := запись("cfg_object", ключ)
-		рез := г.выполнить(ctx,
-			шаг{"объект", "SELECT name, syn, type, modules, defined, calls " +
-				"FROM cfg_object WHERE id = " + запись},
-			шаг{"состав — реквизиты, измерения, ресурсы, табличные части, формы, " +
-				"значения перечислений", fmt.Sprintf(
-				"SELECT kind, name, syn, type, comment FROM cfg_member "+
-					"WHERE object = %s ORDER BY kind, name", запись)},
-			шаг{"кто ссылается на объект", fmt.Sprintf(
-				"SELECT in.key AS owner, name AS member, via FROM cfg_ref WHERE out = %s ORDER BY owner, via LIMIT %d",
-				запись, лимит)},
-		)
-		if !рез.IsError && len(рез.Content) > 0 {
-			доп, сбой := г.форматироватьСтандартИВирт(ctx, ключ)
-			if len(доп) > 0 {
-				рез.Content[0].Text += "\n\n" + strings.Join(доп, "\n\n")
-			}
-			if блок := секцияПредупреждений(строкиОшибки(сбой)); блок != "" {
-				рез.Content[0].Text += "\n\n" + блок
+		куда := запись("cfg_object", ключ)
+		запросы := []string{
+			fmt.Sprintf("SELECT key, name, syn, type, kind, path, modules, defined, calls FROM cfg_object WHERE key = %s", кавычка(ключ)),
+			fmt.Sprintf("SELECT kind, name, syn, type, comment FROM cfg_member WHERE object = %s ORDER BY kind, name", куда),
+			fmt.Sprintf("SELECT in.key AS owner, name AS member, via FROM cfg_ref WHERE out = %s ORDER BY owner, via LIMIT %d", куда, лимит+1),
+		}
+		ответы, err := г.к.ВыполнитьКонтекст(ctx, strings.Join(запросы, ";\n"))
+		if err != nil {
+			return mcp.ErrorResult("запрос не выполнен: %v", err), nil
+		}
+		var предупреждения []string
+		var объекты []паспортОбъект
+		var состав []членСтрока
+		var ссылки []struct {
+			Owner  string `json:"owner"`
+			Member string `json:"member"`
+			Via    string `json:"via"`
+		}
+		добавитьПредупреждение := func(раздел string, err error) {
+			for _, с := range строкиОшибки(err) {
+				предупреждения = append(предупреждения, раздел+": "+с)
 			}
 		}
-		return рез, nil
+		if len(ответы) > 0 {
+			добавитьПредупреждение("объект", декор(ответы[0].Result, &объекты))
+		}
+		if len(ответы) > 1 {
+			добавитьПредупреждение("состав", декор(ответы[1].Result, &состав))
+		}
+		if len(ответы) > 2 {
+			добавитьПредупреждение("ссылки", декор(ответы[2].Result, &ссылки))
+		}
+		былоTruncated := false
+		if len(ссылки) > лимит {
+			ссылки = ссылки[:лимит]
+			былоTruncated = true
+		}
+
+		var текст string
+		if полный {
+			данные := map[string]any{
+				"object": объекты, "members": состав, "referenced_by": ссылки,
+			}
+			b, _ := json.MarshalIndent(данные, "", "  ")
+			текст = string(b)
+		} else {
+			var b strings.Builder
+			if len(объекты) > 0 {
+				о := объекты[0]
+				заг := "**" + о.Key + "**"
+				if о.Syn != "" && о.Syn != о.Name {
+					заг += " («" + о.Syn + "»)"
+				}
+				var meta []string
+				if о.Kind != "" {
+					meta = append(meta, "вид: "+о.Kind)
+				}
+				if о.Path != "" {
+					meta = append(meta, "файл: `"+о.Path+"`")
+				}
+				meta = append(meta, fmt.Sprintf("модулей: %d, методов: %d, вызовов: %d", о.Modules, о.Defined, о.Calls))
+				fmt.Fprintf(&b, "## Объект\n%s — %s\n", заг, strings.Join(meta, " | "))
+			} else {
+				fmt.Fprintf(&b, "## Объект\n`%s` не найден в cfg_object\n", ключ)
+			}
+
+			fmt.Fprintf(&b, "\n### Состав (%d)\n", len(состав))
+			показано := 0
+			for _, гр := range сгруппироватьЧленыПоВидам(состав, лимит) {
+				показано += гр.показано
+				части := make([]string, 0, len(гр.части))
+				for _, член := range гр.части {
+					кусок := "`" + член.Name + "`"
+					if член.Syn != "" && член.Syn != член.Name {
+						кусок += " («" + обрезатьРуны(член.Syn, 60) + "»)"
+					}
+					if член.Type != "" {
+						кусок += " [" + обрезатьРуны(член.Type, 70) + "]"
+					}
+					if член.Comment != "" {
+						кусок += " — " + обрезатьРуны(strings.ReplaceAll(член.Comment, "\n", " "), 100)
+					}
+					части = append(части, кусок)
+				}
+				строка := fmt.Sprintf("- **%s (%d):** %s", гр.вид, гр.всего, strings.Join(части, ", "))
+				if гр.всего > len(гр.части) {
+					строка += fmt.Sprintf(" … ещё %d", гр.всего-len(гр.части))
+				}
+				b.WriteString(строка + "\n")
+			}
+			if показано < len(состав) {
+				fmt.Fprintf(&b, "> total=%d, shown=%d, truncated=true — остальное: `cfg_object_members key=%s full=true` или `limit=500`.\n",
+					len(состав), показано, ключ)
+			}
+
+			if len(ссылки) > 0 {
+				fmt.Fprintf(&b, "\n### Кто ссылается на объект (%d%s)\n", len(ссылки), map[bool]string{true: "+", false: ""}[былоTruncated])
+				for _, с := range ссылки {
+					метка := с.Member
+					if метка == "" {
+						метка = с.Via
+					}
+					fmt.Fprintf(&b, "- `%s` → %s (%s)\n", с.Owner, метка, с.Via)
+				}
+				if былоTruncated {
+					fmt.Fprintf(&b, "> shown=%d, truncated=true (limit=%d) — `cfg_object_card key=%s limit=500`.\n", len(ссылки), лимит, ключ)
+				}
+			}
+			текст = strings.TrimSpace(b.String())
+		}
+
+		доп, сбой := г.форматироватьСтандартИВирт(ctx, ключ)
+		if len(доп) > 0 {
+			текст += "\n\n" + strings.Join(доп, "\n\n")
+		}
+		for _, с := range строкиОшибки(сбой) {
+			предупреждения = append(предупреждения, "стандартные реквизиты: "+с)
+		}
+		if блок := секцияПредупреждений(предупреждения); блок != "" {
+			текст += "\n\n" + блок
+		}
+		return mcp.TextResult(текст), nil
 
 	case член != "":
 		// Поиск по имени идёт по индексу cfg_member_name, поэтому дешёвый.
@@ -408,4 +512,47 @@ func (г *Граф) cfgObjectMembers(ctx context.Context, args map[string]any) (
 	}
 	return mcp.ErrorResult(
 		"нужен key (состав объекта) или member (поиск по имени реквизита)"), nil
+}
+
+// группаЧленов — члены одного вида для компактной группировки состава.
+type группаЧленов struct {
+	вид      string
+	всего    int
+	части    []членСтрока
+	показано int
+}
+
+// сгруппироватьЧленыПоВидам раскладывает состав по видам в стабильном
+// порядке и ограничивает число показанных элементов каждого вида.
+func сгруппироватьЧленыПоВидам(члены []членСтрока, лимит int) []группаЧленов {
+	if лимит < 1 {
+		лимит = 1
+	}
+	порядок := make([]string, 0, 8)
+	группы := map[string][]членСтрока{}
+	for _, м := range члены {
+		if _, ок := группы[м.Kind]; !ок {
+			порядок = append(порядок, м.Kind)
+		}
+		группы[м.Kind] = append(группы[м.Kind], м)
+	}
+	сортировка.SliceStable(порядок, func(i, j int) bool {
+		if видИндекс(порядок[i]) != видИндекс(порядок[j]) {
+			return видИндекс(порядок[i]) < видИндекс(порядок[j])
+		}
+		return порядок[i] < порядок[j]
+	})
+	итог := make([]группаЧленов, 0, len(порядок))
+	for _, вид := range порядок {
+		все := группы[вид]
+		гр := группаЧленов{вид: вид, всего: len(все)}
+		if len(все) > лимит {
+			гр.части = все[:лимит]
+		} else {
+			гр.части = все
+		}
+		гр.показано = len(гр.части)
+		итог = append(итог, гр)
+	}
+	return итог
 }
