@@ -133,6 +133,13 @@
   .phase-list li.error { color:var(--bad); }
   .phase-list li.skipped { color:var(--muted); opacity:.7; }
   .muted-note { color:var(--muted); font-size:12px; line-height:1.45; }
+  /* Флаг «по умолчанию» для MCP живёт в карточке состояния, а не в сайдбаре:
+     выбор базы справа — только просмотр, он не должен назначать умолчание. */
+  .умолчание-строка { display:flex; align-items:flex-start; gap:8px; margin-top:12px; padding-top:10px; border-top:1px dashed var(--border); }
+  .умолчание-строка input[type="checkbox"] { width:16px; height:16px; margin:2px 0 0; flex:none; accent-color:var(--accent); cursor:pointer; }
+  .умолчание-строка label { margin:0; color:var(--text); font-size:13px; line-height:1.4; cursor:pointer; }
+  .умолчание-строка label.disabled { color:var(--muted); cursor:default; }
+  #подсказкаПоУмолчанию { margin-top:6px; }
   .history-table { width:100%; border-collapse:collapse; font-size:12px; margin-top:8px; }
   .history-table th,.history-table td { padding:7px 8px; border-bottom:1px solid var(--border); text-align:left; vertical-align:top; }
   .history-table th { color:var(--muted); font-weight:600; }
@@ -245,6 +252,11 @@
       <div id="dbstats-fullness" style="margin-bottom:8px"></div>
       <div id="dbstats"></div>
       <div id="dbstats-kinds" class="muted-note" style="margin-top:10px"></div>
+      <div class="умолчание-строка">
+        <input type="checkbox" id="поУмолчанию" disabled>
+        <label for="поУмолчанию" id="подписьПоУмолчанию" class="disabled">Использовать выбранную конфигурацию по умолчанию для MCP</label>
+      </div>
+      <div id="подсказкаПоУмолчанию" class="muted-note">Выберите конфигурацию в списке справа.</div>
     </section>
 
     <section class="card">
@@ -503,6 +515,7 @@ let последнийСнимокОпераций = "";
 let режимНовой = new URLSearchParams(location.search).has("new");
 let активнаяКонфигурация = "";
 let выбраннаяКонфигурация = null;
+let данныеКонфигураций = null;
 let таймерСборки = null;
 
 // сказать печатает одну строку состояния. Цвет зависит от смысла: успех,
@@ -1085,11 +1098,46 @@ function тексЗадачи(задача) {
   return состояние + (подробности ? ": " + подробности : "");
 }
 
+// обновитьУмолчание синхронизирует чекбокс в карточке «Состояние базы / графа»
+// с активной конфигурацией и флагом default из реестра.
+function обновитьУмолчание(данные) {
+  const флажок = document.getElementById("поУмолчанию");
+  const подпись = document.getElementById("подписьПоУмолчанию");
+  const подсказка = document.getElementById("подсказкаПоУмолчанию");
+  if (!флажок || !подсказка) return;
+  const конфигурации = (данные && данные.configs) || [];
+  const активныйID = (данные && данные.active) || "";
+  const умолчаниеID = (данные && данные.default) || "";
+  const активная = конфигурации.find(k => k.id === активныйID) || null;
+  const умолчание = конфигурации.find(k => k.id === умолчаниеID) || null;
+  флажок.disabled = !активная;
+  флажок.checked = Boolean(активная && умолчаниеID === активныйID);
+  if (подпись) {
+    подпись.textContent = активная
+      ? "Использовать «" + (активная.title || активная.id) + "» по умолчанию для MCP"
+      : "Использовать выбранную конфигурацию по умолчанию для MCP";
+    подпись.classList.toggle("disabled", !активная);
+  }
+  if (!активная) {
+    подсказка.textContent = умолчание
+      ? "Сейчас по умолчанию для MCP: " + (умолчание.title || умолчание.id) + " (" + умолчание.id + "). Выберите конфигурацию в списке справа, чтобы изменить флаг."
+      : "Конфигурация для просмотра не выбрана. Пока флаг не задан, MCP-запросы без config_id требуют config_id.";
+  } else if (умолчаниеID === активныйID) {
+    подсказка.textContent = "Эта конфигурация используется MCP-запросами без config_id. Явный config_id в запросе всё равно важнее флага.";
+  } else if (умолчание) {
+    подсказка.textContent = "По умолчанию для MCP сейчас: " + (умолчание.title || умолчание.id) + " (" + умолчание.id + "). Отметьте, чтобы переключить флаг на выбранную.";
+  } else {
+    подсказка.textContent = "Флаг не задан: MCP-запросы без config_id вернут ошибку со списком ID. Отметьте, чтобы назначить выбранную конфигурацию.";
+  }
+}
+
 function нарисоватьКонфигурации(данные) {
   const ul = document.getElementById("списокКонфигураций");
   const статусСписка = document.getElementById("конфигурацииСтатус");
   const конфигурации = (данные && данные.configs) || [];
-  const активныйID = (данные && (данные.active || данные.default)) || "";
+  // Только active: default — отдельный флаг для MCP, а не выбранный просмотр.
+  const активныйID = (данные && данные.active) || "";
+  активнаяКонфигурация = активныйID;
   // «Построить граф» и «Удалить базу» без открытой формы должны относиться
   // именно к выбранному блоку, а не к пустым полям формы.
   выбраннаяКонфигурация = конфигурации.find(k => k.id === активныйID) || null;
@@ -1136,17 +1184,45 @@ function нарисоватьКонфигурации(данные) {
     ul.appendChild(li);
   }
   if (статусСписка) статусСписка.textContent = конфигурации.length ? String(конфигурации.length) : "";
+  обновитьУмолчание(данные);
 }
 
 async function загрузитьСписокКонфигураций() {
   try {
     const данные = await запрос("/api/configs");
+    данныеКонфигураций = данные;
     нарисоватьКонфигурации(данные);
     return данные;
   } catch (ошибка) {
     const статусСписка = document.getElementById("конфигурацииСтатус");
     if (статусСписка) статусСписка.textContent = "ошибка списка";
     return null;
+  }
+}
+
+async function переключитьУмолчание() {
+  const флажок = document.getElementById("поУмолчанию");
+  const id = активнаяКонфигурация;
+  if (!флажок || !id) return;
+  const включить = флажок.checked;
+  флажок.disabled = true;
+  try {
+    const ответ = await запрос("/api/configs/" + encodeURIComponent(id) + "/default", {
+      method: "POST",
+      headers: {"Content-Type": "application/json"},
+      body: JSON.stringify({default: включить}),
+    });
+    if (данныеКонфигураций) данныеКонфигураций.default = (ответ && ответ.default) || "";
+    сказать(включить
+      ? "конфигурация по умолчанию для MCP: " + id
+      : "флаг «по умолчанию» снят: MCP без config_id требует config_id", "хорошо");
+    const данные = await загрузитьСписокКонфигураций();
+    // Если список не перерисовался, хотя бы разблокируем чекбокс и покажем новое состояние.
+    if (!данные) обновитьУмолчание(данныеКонфигураций);
+  } catch (ошибка) {
+    сказать(ошибка.message, "плохо");
+    флажок.checked = !включить;
+    флажок.disabled = false;
   }
 }
 
@@ -1249,7 +1325,7 @@ async function выбратьКонфигурацию(к) {
     const адрес = new URL(location.href);
     адрес.searchParams.delete("new");
     history.replaceState(null, "", адрес);
-    сказать("конфигурация по умолчанию: " + (к.title || к.id), "хорошо");
+    сказать("выбрана конфигурация: " + (к.title || к.id), "хорошо");
   } catch (ошибка) {
     сказать(ошибка.message, "плохо");
   }
@@ -1431,6 +1507,7 @@ document.getElementById("отменитьКонфигурацию").addEventList
 document.getElementById("сохранить").addEventListener("click", сохранитьНастройки);
 document.getElementById("построитьГраф").addEventListener("click", построитьГраф);
 document.getElementById("удалитьБазу").addEventListener("click", удалитьВыбраннуюКонфигурацию);
+document.getElementById("поУмолчанию").addEventListener("change", переключитьУмолчание);
 (async function () {
   const данные = await загрузитьСписокКонфигураций();
   if (режимНовой) {

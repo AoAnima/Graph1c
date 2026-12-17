@@ -79,6 +79,19 @@ func TestИнструментыMCPТребуютConfigID(t *testing.T) {
 	if err := менеджер.УстановитьАктивный("ut11"); err != nil {
 		t.Fatal(err)
 	}
+	// Выбор активной не заменяет флаг default: MCP без config_id всё ещё
+	// обязан получить ошибку со списком ID.
+	результат, err = поиск.Handler(context.Background(), map[string]any{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !результат.IsError || len(результат.Content) == 0 ||
+		!strings.Contains(результат.Content[0].Text, "config_id") {
+		t.Fatalf("активная конфигурация не должна подменять default для MCP: %+v", результат)
+	}
+	if err := менеджер.УстановитьПоУмолчанию("ut11"); err != nil {
+		t.Fatal(err)
+	}
 	список := найти("cfg_list_configs")
 	результат, err = список.Handler(context.Background(), map[string]any{})
 	if err != nil {

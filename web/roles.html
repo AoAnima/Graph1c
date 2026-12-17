@@ -252,7 +252,7 @@
       <button class="кнопка" id="обновитьКонфигурацию">обновить</button>
     </div>
     <div class="строка">
-      <button class="кнопка" id="выбратьКонфигурацию">сделать по умолчанию</button>
+      <button class="кнопка" id="выбратьКонфигурацию">сделать активной</button>
       <button class="кнопка красная" id="удалитьКонфигурацию">удалить</button>
     </div>
     <div id="статусЗадачи"></div>
@@ -541,7 +541,7 @@ function инициализацияКонфигураций(){
     try{
       await apiFetch(`/api/configs/${encodeURIComponent(выбраннаяДляДействий)}/select`, {method:"POST"});
       await выбратьКонфигурациюГрафа(выбраннаяДляДействий);
-      document.getElementById("статусЗадачи").textContent = "конфигурация по умолчанию: " + выбраннаяДляДействий;
+      document.getElementById("статусЗадачи").textContent = "выбрана конфигурация: " + выбраннаяДляДействий;
     }catch(e){ document.getElementById("статусЗадачи").textContent = "ошибка: " + e.message; }
   };
   document.getElementById("удалитьКонфигурацию").onclick = () => открытьМодалкуУдаления();

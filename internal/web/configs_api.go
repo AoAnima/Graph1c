@@ -178,6 +178,8 @@ func (п *Панель) зарегистрироватьAPIКонфигурац�
 			п.обработатьЗадачуКонфигурации(w, r, id, "update")
 		case r.Method == http.MethodPost && действие == "select":
 			п.обработатьВыбратьКонфигурацию(w, r, id)
+		case r.Method == http.MethodPost && действие == "default":
+			п.обработатьКонфигурациюПоУмолчанию(w, r, id)
 		case r.Method == http.MethodGet && действие == "status":
 			п.обработатьСтатусКонфигурации(w, r, id)
 		default:
@@ -286,6 +288,9 @@ func (п *Панель) обработатьЗадачуКонфигурации
 	отдать(w, задача)
 }
 
+// обработатьВыбратьКонфигурацию переключает только активную для просмотра
+// конфигурацию. Флаг «по умолчанию» для MCP остаётся тем, что записан в
+// реестре, — его меняет отдельный обработчик /default.
 func (п *Панель) обработатьВыбратьКонфигурацию(w http.ResponseWriter, r *http.Request, id string) {
 	if п.менеджерКонфигураций == nil {
 		http.Error(w, "менеджер конфигураций не настроен", http.StatusServiceUnavailable)
@@ -295,7 +300,52 @@ func (п *Панель) обработатьВыбратьКонфигураци
 		ошибка(w, err)
 		return
 	}
-	отдать(w, map[string]any{"ok": true, "active": id, "default": id})
+	отдать(w, map[string]any{
+		"ok":      true,
+		"active":  id,
+		"default": п.менеджерКонфигураций.ПоУмолчанию(),
+	})
+}
+
+// обработатьКонфигурациюПоУмолчанию ставит или снимает флаг «по умолчанию»
+// для MCP. Тело: {"default": true} — пометить id, {"default": false} — снять
+// флаг, только если по умолчанию сейчас именно id. Активную конфигурацию
+// панели это не меняет.
+func (п *Панель) обработатьКонфигурациюПоУмолчанию(w http.ResponseWriter, r *http.Request, id string) {
+	if п.менеджерКонфигураций == nil {
+		http.Error(w, "менеджер конфигураций не настроен", http.StatusServiceUnavailable)
+		return
+	}
+	if _, ok := п.менеджерКонфигураций.Получить(id); !ok {
+		ошибка(w, fmt.Errorf("конфигурация %q не найдена", id))
+		return
+	}
+	var тело struct {
+		Default *bool `json:"default"`
+	}
+	if err := json.NewDecoder(r.Body).Decode(&тело); err != nil {
+		ошибка(w, fmt.Errorf("не удалось разобрать запрос: %w", err))
+		return
+	}
+	if тело.Default == nil {
+		ошибка(w, fmt.Errorf("нужно поле default: true или false"))
+		return
+	}
+	if *тело.Default {
+		if err := п.менеджерКонфигураций.УстановитьПоУмолчанию(id); err != nil {
+			ошибка(w, err)
+			return
+		}
+	} else if п.менеджерКонфигураций.ПоУмолчанию() == id {
+		if err := п.менеджерКонфигураций.УстановитьПоУмолчанию(""); err != nil {
+			ошибка(w, err)
+			return
+		}
+	}
+	отдать(w, map[string]any{
+		"ok":      true,
+		"default": п.менеджерКонфигураций.ПоУмолчанию(),
+	})
 }
 
 func (п *Панель) обработатьСтатусКонфигурации(w http.ResponseWriter, r *http.Request, id string) {
