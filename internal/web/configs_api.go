@@ -206,10 +206,11 @@ func (п *Панель) зарегистрироватьAPIКонфигурац�
 
 func (п *Панель) обработатьСписокКонфигураций(w http.ResponseWriter, r *http.Request) {
 	if п.менеджерКонфигураций == nil {
-		отдать(w, map[string]any{"configs": []any{}, "active": ""})
+		отдать(w, map[string]any{"configs": []any{}, "active": "", "default": ""})
 		return
 	}
 	список := п.менеджерКонфигураций.Список()
+	поУмолчанию := п.менеджерКонфигураций.ПоУмолчанию()
 	результат := make([]map[string]any, 0, len(список))
 	for _, к := range список {
 		статус := п.менеджерКонфигураций.СтатусКонфигурации(к.ID)
@@ -225,9 +226,14 @@ func (п *Панель) обработатьСписокКонфигураций
 			"edges":    к.Связей,
 			"calls":    к.Вызовов,
 			"task":     статус,
+			"default":  к.ID == поУмолчанию,
 		})
 	}
-	отдать(w, map[string]any{"configs": результат, "active": п.менеджерКонфигураций.Активный()})
+	отдать(w, map[string]any{
+		"configs": результат,
+		"active":  п.менеджерКонфигураций.Активный(),
+		"default": поУмолчанию,
+	})
 }
 
 func (п *Панель) обработатьДобавитьКонфигурацию(w http.ResponseWriter, r *http.Request) {
@@ -289,7 +295,7 @@ func (п *Панель) обработатьВыбратьКонфигураци
 		ошибка(w, err)
 		return
 	}
-	отдать(w, map[string]any{"ok": true, "active": id})
+	отдать(w, map[string]any{"ok": true, "active": id, "default": id})
 }
 
 func (п *Панель) обработатьСтатусКонфигурации(w http.ResponseWriter, r *http.Request, id string) {

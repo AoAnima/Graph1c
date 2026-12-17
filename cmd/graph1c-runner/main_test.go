@@ -76,13 +76,20 @@ func TestИнструментыMCPТребуютConfigID(t *testing.T) {
 		t.Fatalf("ожидалась ошибка со списком id, получено: %+v", результат)
 	}
 
+	if err := менеджер.УстановитьАктивный("ut11"); err != nil {
+		t.Fatal(err)
+	}
 	список := найти("cfg_list_configs")
 	результат, err = список.Handler(context.Background(), map[string]any{})
 	if err != nil {
 		t.Fatal(err)
 	}
 	text := результат.Content[0].Text
-	for _, часть := range []string{`"id": "ut10"`, `"id": "ut11"`, `"active":`} {
+	for _, часть := range []string{
+		`"id": "ut10"`, `"id": "ut11"`,
+		`"active": "ut11"`, `"default": "ut11"`,
+		`"default": true`, `"default": false`,
+	} {
 		if !strings.Contains(text, часть) {
 			t.Fatalf("в cfg_list_configs нет %q: %s", часть, text)
 		}

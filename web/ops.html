@@ -70,6 +70,7 @@
   #списокКонфигураций li.активная { border-color:var(--accent); box-shadow:var(--glow); }
   #списокКонфигураций .имя { font-weight:700; display:block; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
   #списокКонфигураций .деталь { font-size:11px; color:var(--muted); display:block; margin-top:2px; word-break:break-word; }
+  #списокКонфигураций .метка-умолчания { display:inline-block; margin-top:4px; padding:1px 7px; border-radius:999px; font-size:10px; font-weight:600; color:var(--accent2); border:1px solid color-mix(in srgb, var(--accent2) 45%, var(--border)); background:color-mix(in srgb, var(--accent2) 10%, transparent); }
   #списокКонфигураций .задача { font-size:11px; color:var(--accent2); display:block; margin-top:3px; word-break:break-word; }
   #списокКонфигураций .задача.ошибка { color:var(--bad); }
   #статусСборки { color:var(--muted); font-size:12px; line-height:1.45; margin-top:12px; white-space:pre-wrap; word-break:break-word; }
@@ -1088,9 +1089,10 @@ function нарисоватьКонфигурации(данные) {
   const ul = document.getElementById("списокКонфигураций");
   const статусСписка = document.getElementById("конфигурацииСтатус");
   const конфигурации = (данные && данные.configs) || [];
+  const активныйID = (данные && (данные.active || данные.default)) || "";
   // «Построить граф» и «Удалить базу» без открытой формы должны относиться
   // именно к выбранному блоку, а не к пустым полям формы.
-  выбраннаяКонфигурация = конфигурации.find(k => k.id === (данные && данные.active)) || null;
+  выбраннаяКонфигурация = конфигурации.find(k => k.id === активныйID) || null;
   обновитьКнопкуУдаления();
   ul.innerHTML = "";
   if (!конфигурации.length) {
@@ -1101,12 +1103,18 @@ function нарисоватьКонфигурации(данные) {
   }
   for (const к of конфигурации) {
     const li = document.createElement("li");
-    if (к.id === (данные && данные.active)) li.classList.add("активная");
+    if (к.id === активныйID) li.classList.add("активная");
     {
       const имя = document.createElement("span");
       имя.className = "имя";
       имя.textContent = к.title || к.id;
       li.appendChild(имя);
+      if (к.default || к.id === (данные && данные.default)) {
+        const метка = document.createElement("span");
+        метка.className = "метка-умолчания";
+        метка.textContent = "по умолчанию";
+        li.appendChild(метка);
+      }
       const деталь = document.createElement("span");
       деталь.className = "деталь";
       деталь.textContent = [к.ns || к.id, к.db || к.ns || к.id].join(" / ");
@@ -1241,7 +1249,7 @@ async function выбратьКонфигурацию(к) {
     const адрес = new URL(location.href);
     адрес.searchParams.delete("new");
     history.replaceState(null, "", адрес);
-    сказать("выбрана конфигурация: " + (к.title || к.id), "хорошо");
+    сказать("конфигурация по умолчанию: " + (к.title || к.id), "хорошо");
   } catch (ошибка) {
     сказать(ошибка.message, "плохо");
   }

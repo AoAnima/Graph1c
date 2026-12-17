@@ -32,12 +32,85 @@ func TestРазрешитьДляMCPБезIDПриНесколькихКонфи
 	м, _ := newTestManager(t)
 	_, _, err := м.РазрешитьДляMCP("")
 	if err == nil {
-		t.Fatal("ожидалась ошибка: config_id обязателен")
+		t.Fatal("ожидалась ошибка: config_id обязателен без флага по умолчанию")
 	}
 	for _, часть := range []string{"config_id", "ut10", "ut11"} {
 		if !strings.Contains(err.Error(), часть) {
 			t.Fatalf("в ошибке нет %q: %v", часть, err)
 		}
+	}
+}
+
+func TestРазрешитьДляMCPБерётКонфигурациюПоУмолчанию(t *testing.T) {
+	м, _ := newTestManager(t)
+	if err := м.УстановитьАктивный("ut11"); err != nil {
+		t.Fatal(err)
+	}
+	if got := м.ПоУмолчанию(); got != "ut11" {
+		t.Fatalf("флаг по умолчанию: %q", got)
+	}
+	_, каталог, err := м.РазрешитьДляMCP("")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if каталог != `C:\ut11` {
+		t.Fatalf("без config_id ожидали ut11 (%q), получили %q", `C:\ut11`, каталог)
+	}
+	// Явный config_id важнее флага «по умолчанию».
+	_, каталог, err = м.РазрешитьДляMCP("ut10")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if каталог != `C:\ut10` {
+		t.Fatalf("явный config_id не перекрыл умолчание: %q", каталог)
+	}
+}
+
+func TestУмолчаниеMCPПереживаетПерезапуск(t *testing.T) {
+	м, путь := newTestManager(t)
+	if err := м.УстановитьАктивный("ut11"); err != nil {
+		t.Fatal(err)
+	}
+	// Новый менеджер читает тот же реестр — как после перезапуска сервиса.
+	перезапущенный, err := НовыйМенеджерКонфигураций(
+		&configs.Файл{Путь: путь}, "127.0.0.1:8000", "root", "root", "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := перезапущенный.ПоУмолчанию(); got != "ut11" {
+		t.Fatalf("после перезапуска по умолчанию: %q", got)
+	}
+	_, каталог, err := перезапущенный.РазрешитьДляMCP("")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if каталог != `C:\ut11` {
+		t.Fatalf("после перезапуска без config_id: %q", каталог)
+	}
+}
+
+func TestОчисткаУмолчанияВозвращаетОшибкуСписка(t *testing.T) {
+	м, путь := newTestManager(t)
+	if err := м.УстановитьАктивный("ut11"); err != nil {
+		t.Fatal(err)
+	}
+	if err := м.УстановитьАктивный(""); err != nil {
+		t.Fatal(err)
+	}
+	if got := м.ПоУмолчанию(); got != "" {
+		t.Fatalf("флаг не очищен: %q", got)
+	}
+	реестр, err := configs.Прочитать(путь)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if реестр.ПоУмолчанию != "" {
+		t.Fatalf("очистка не сохранена в реестр: %q", реестр.ПоУмолчанию)
+	}
+	_, _, err = м.РазрешитьДляMCP("")
+	if err == nil || !strings.Contains(err.Error(), "config_id") ||
+		!strings.Contains(err.Error(), "ut10") || !strings.Contains(err.Error(), "ut11") {
+		t.Fatalf("ожидалась ошибка со списком id: %v", err)
 	}
 }
 

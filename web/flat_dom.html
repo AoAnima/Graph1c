@@ -34,6 +34,7 @@
   #списокКонфигураций li.активная{border-color:var(--акцент)}
   #списокКонфигураций .имя{font-weight:600;display:block;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
   #списокКонфигураций .деталь{font-size:10.5px;color:var(--тусклый)}
+  #списокКонфигураций .умолчание{display:inline-block;margin-left:4px;padding:0 5px;border:1px solid rgba(77,163,255,.45);border-radius:999px;font-size:9.5px;line-height:1.5;color:var(--акцент);vertical-align:middle}
   #формаКонфигурации,#панельДействий{display:none;flex-direction:column;gap:7px;border-top:1px solid var(--рамка);padding-top:9px}
   #панельДействий .строка>.кнопка{text-align:center}
   #статусЗадачи{font-size:11px;color:var(--тусклый);min-height:16px;word-break:break-word}
@@ -323,7 +324,7 @@
       <button class="кнопка" id="обновитьКонфигурацию">обновить</button>
     </div>
     <div class="строка">
-      <button class="кнопка" id="выбратьКонфигурацию">сделать активной</button>
+      <button class="кнопка" id="выбратьКонфигурацию">сделать по умолчанию</button>
       <button class="кнопка" id="удалитьКонфигурацию">удалить</button>
     </div>
     <div id="статусЗадачи"></div>
@@ -488,7 +489,8 @@ async function загрузитьСписокКонфигураций(){
     const li = document.createElement("li");
     if(к.id === выбраннаяДляДействий) li.className = "активная";
     li.innerHTML = `<span class="имя">${esc(к.title || к.id)}</span>` +
-      `<span class="деталь">${esc(к.id)} · ${esc(к.ns)} · ${к.objects || 0} объектов</span>`;
+      `<span class="деталь">${esc(к.id)} · ${esc(к.ns)} · ${к.objects || 0} объектов` +
+      `${к.default ? '<span class="умолчание">по умолчанию</span>' : ''}</span>`;
     li.onclick = () => показатьПанельДействий(к.id, к.title || к.id);
     список.appendChild(li);
     const вариант = document.createElement("option");
@@ -557,6 +559,7 @@ function инициализацияКонфигураций(){
     try{
       await apiFetch(`/api/configs/${encodeURIComponent(выбраннаяДляДействий)}/select`, {method:"POST"});
       await выбратьКонфигурациюГрафа(выбраннаяДляДействий);
+      document.getElementById("статусЗадачи").textContent = "конфигурация по умолчанию: " + выбраннаяДляДействий;
     }catch(e){ document.getElementById("статусЗадачи").textContent = "ошибка: " + e.message; }
   };
   document.getElementById("удалитьКонфигурацию").onclick = async () => {

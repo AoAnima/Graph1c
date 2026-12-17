@@ -731,8 +731,8 @@ func запуститьServe(args []string) {
 			"(mode=word|substring|identifier), текст метода — cfg_method_source " +
 			"(view=outline, from/to, full=true). Если в ответе есть total/shown/truncated, " +
 			"ответ усечён — следуй подсказке следующего вызова. Все инструменты только " +
-			"читают данные. Если загружено несколько конфигураций, указывай config_id; " +
-			"список даёт cfg_list_configs.",
+			"читают данные. Если загружено несколько конфигураций, укажи config_id; " +
+			"без него берётся конфигурация по умолчанию, список даёт cfg_list_configs.",
 		Tools: инструментыMCP(менеджер, средаMCP),
 	}
 	контекст, стоп := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
@@ -820,7 +820,7 @@ func инструментыMCP(менеджер *web.МенеджерКонфи�
 			}
 			инструмент.InputSchema.Properties["config_id"] = &mcpserver.Prop{
 				Type:        "string",
-				Description: "ID конфигурации; обязателен, если загружено несколько. Список даёт cfg_list_configs.",
+				Description: "ID конфигурации. Если не указан: одна конфигурация — она, несколько — конфигурация по умолчанию. Список, active и default даёт cfg_list_configs.",
 			}
 		}
 		// Справочные инструменты читают только локальные таблицы справки,
@@ -847,23 +847,26 @@ func инструментыMCP(менеджер *web.МенеджерКонфи�
 	результат = append(результат, &mcpserver.Tool{
 		Name:        "cfg_list_configs",
 		Title:       "Список загруженных конфигураций",
-		Description: "Возвращает id, название, пространство имён и базу всех конфигураций. Инструмент только читает реестр.",
+		Description: "Возвращает id, название, пространство имён и базу всех конфигураций, а также default и active. Инструмент только читает реестр.",
 		InputSchema: &mcpserver.Schema{
 			Type:       "object",
 			Properties: map[string]*mcpserver.Prop{},
 		},
 		Handler: func(ctx context.Context, args map[string]any) (*mcpserver.ToolResult, error) {
 			// Не отдаём агенту локальные пути выгрузки и адреса панели —
-			// для выбора конфигурации ему достаточно id.
-			краткие := make([]map[string]string, 0)
+			// для выбора конфигурации ему достаточно id и флага default.
+			поУмолчанию := менеджер.ПоУмолчанию()
+			краткие := make([]map[string]any, 0)
 			for _, к := range менеджер.Список() {
-				краткие = append(краткие, map[string]string{
+				краткие = append(краткие, map[string]any{
 					"id": к.ID, "title": к.Название, "ns": к.Пространство, "db": к.База,
+					"default": к.ID == поУмолчанию,
 				})
 			}
 			сведения := map[string]any{
 				"configs": краткие,
 				"active":  менеджер.Активный(),
+				"default": поУмолчанию,
 			}
 			данные, ошибка := json.MarshalIndent(сведения, "", "  ")
 			if ошибка != nil {
