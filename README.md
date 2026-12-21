@@ -139,10 +139,17 @@ graph1c/internal/version.Version=<метка>`, пишется в журнал `
 обновлении пустые справка платформы и справочник запросов загружаются
 автоматически, а если источники не найдены — выводится сообщение «не найдено».
 
-Обновление на удалённом сервере делается вручную: остановить runner, сделать
-резервную копию `data\db`, заменить `exe` (и при необходимости `web\`),
-запустить и проверить `health`/`verify`. Автозагрузки `exe` из панели нет.
-Порядок обновления и отката — в [УСТАНОВКА.md](УСТАНОВКА.md).
+Обновление на удалённом сервере может выполняться автоматически: runner
+периодически проверяет GitHub Releases (по умолчанию `AoAnima/Graph1c`) и при
+наличии новой версии запускает внешний `bin\graph1c-updater.exe`. Обновлятор
+скачивает и проверяет архив, штатно останавливает runner, делает резервную
+копию `data\db`, заменяет `runner`, `updater`, `web\`, `migrations\`,
+документацию и `справка\`, перезапускает сервис и при ошибке откатывается.
+Для приватного репозитория нужен GitHub-токен (`updateToken`,
+`GRAPH1C_UPDATE_TOKEN` или поле в блоке «Обновление программы» панели).
+Проверка и ручной запуск доступны в правом сайдбаре `/ops.html`; ручки
+`/api/update`, `/api/update/check`, `/api/update/install`. Подробности,
+флаги, журнал и публикация релиза — в [ОБНОВЛЕНИЕ.md](ОБНОВЛЕНИЕ.md).
 
 ## Сборка
 
@@ -150,6 +157,7 @@ graph1c/internal/version.Version=<метка>`, пишется в журнал `
 make build VERSION=20261218-1200
 # или
 go build -ldflags "-H=windowsgui -X graph1c/internal/version.Version=20261218-1200" -o bin/graph1c-runner.exe ./cmd/graph1c-runner
+go build -ldflags "-X graph1c/internal/version.Version=20261218-1200" -o bin/graph1c-updater.exe ./cmd/graph1c-updater
 go build -ldflags "-X graph1c/internal/version.Version=20261218-1200" -o bin/graph1c-mcp-stdio.exe ./cmd/graph1c-mcp-stdio
 ```
 

@@ -2,6 +2,7 @@
 # По умолчанию: собрать runner и wrapper.
 
 BINARY = bin/graph1c-runner.exe
+UPDATER = bin/graph1c-updater.exe
 STDIO  = bin/graph1c-mcp-stdio.exe
 ADDR   = 127.0.0.1:8000
 USER   = root
@@ -25,6 +26,7 @@ build:
 	# windowsgui убирает чёрное окно консоли у трей-приложения: runner живёт
 	# в системном лотке, а его журнал нужен только при запуске из терминала.
 	go build -ldflags "-H=windowsgui -X graph1c/internal/version.Version=$(VERSION)" -o $(BINARY) ./cmd/graph1c-runner
+	go build -ldflags "-X graph1c/internal/version.Version=$(VERSION)" -o $(UPDATER) ./cmd/graph1c-updater
 	go build -ldflags "-X graph1c/internal/version.Version=$(VERSION)" -o $(STDIO) ./cmd/graph1c-mcp-stdio
 
 # Запуск сервиса: SurrealDB + web-панель + MCP HTTP endpoint (один бинарь, без режимов)
@@ -79,4 +81,4 @@ test-race:
 check: vet test test-race
 
 clean:
-	rm -f $(BINARY) $(STDIO)
+	rm -f $(BINARY) $(UPDATER) $(STDIO)

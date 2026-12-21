@@ -35,6 +35,9 @@ bin/*.test.exe
 *.out
 *.err
 dist/
+# Файл с токеном GitHub для проверки/настройки обновлений: в git не кладётся.
+bin/gittoken
+
 # Локальные настройки runner (пути cfg/hbk), создаются рядом с бинарём
 bin/graph1c-runner.settings.json
 

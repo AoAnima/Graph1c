@@ -2,6 +2,7 @@
 #
 # Состав пакета (рантайм graph1c-runner):
 #   bin\graph1c-runner.exe             (пересобирается из исходников, GUI-подсистема)
+#   bin\graph1c-updater.exe            (внешний обновлятор, запускается runner'ом)
 #   bin\graph1c-runner.settings.json   (относительные пути dbData)
 #   bin\icon.jpeg                      (иконка трея)
 #   bin\ИНСТРУКЦИЯ_MCP_ДЛЯ_АГЕНТОВ.md  (памятка агенту)
@@ -71,21 +72,28 @@ try {
     $null = New-Item -ItemType Directory -Force -Path (Join-Path $staging 'web')
     $null = New-Item -ItemType Directory -Force -Path (Join-Path $staging 'data\db')
 
-    # --- бинарь runner ---
+    # --- бинари: runner (GUI) и updater (консольный, запускается скрытно) ---
     $runner = Join-Path $staging 'bin\graph1c-runner.exe'
+    $updater = Join-Path $staging 'bin\graph1c-updater.exe'
     if ($SkipBuild) {
-        Шаг 'Копирую готовый graph1c-runner.exe из bin (без пересборки)'
-        $источник = Join-Path $bin 'graph1c-runner.exe'
-        if (-not (Test-Path -LiteralPath $источник)) { Ошибка "нет файла: $источник" }
-        Copy-Item -LiteralPath $источник -Destination $runner
+        Шаг 'Копирую готовые graph1c-runner.exe и graph1c-updater.exe из bin (без пересборки)'
+        foreach ($файл in @('graph1c-runner.exe', 'graph1c-updater.exe')) {
+            $источник = Join-Path $bin $файл
+            if (-not (Test-Path -LiteralPath $источник)) {
+                Ошибка "нет файла: $источник (соберите без -SkipBuild или выполните make build)"
+            }
+            Copy-Item -LiteralPath $источник -Destination (Join-Path $staging "bin\$файл")
+        }
     } else {
         $go = НайтиGo
         if (-not $go) { Ошибка 'Go не найден (ожидался C:\go\bin\go.exe или go.exe в PATH)' }
-        Шаг "Собираю graph1c-runner (GUI) через $go"
+        Шаг "Собираю graph1c-runner (GUI) и graph1c-updater через $go"
         Push-Location $корень
         try {
             & $go build -ldflags "-H=windowsgui -X graph1c/internal/version.Version=$Version" -o $runner ./cmd/graph1c-runner
             if ($LASTEXITCODE -ne 0) { Ошибка 'сборка graph1c-runner завершилась с ошибкой' }
+            & $go build -ldflags "-X graph1c/internal/version.Version=$Version" -o $updater ./cmd/graph1c-updater
+            if ($LASTEXITCODE -ne 0) { Ошибка 'сборка graph1c-updater завершилась с ошибкой' }
         } finally {
             Pop-Location
         }
@@ -124,12 +132,17 @@ try {
     # --- настройки: пути относительные от bin\, без чужих локальных путей ---
     Шаг 'Пишу graph1c-runner.settings.json с относительными путями'
     $настройки = [ordered]@{
-        cfg        = ''
-        hbk        = ''
-        dbBin      = '..\surrealdb\surreal.exe'
-        dbData     = '..\data\db'
-        dumpMode   = 'incremental'
-        updateMode = 'update'
+        cfg                   = ''
+        hbk                   = ''
+        dbBin                 = '..\surrealdb\surreal.exe'
+        dbData                = '..\data\db'
+        dumpMode              = 'incremental'
+        updateMode            = 'update'
+        updateAuto            = $true
+        updateRepo            = 'AoAnima/Graph1c'
+        updateIntervalMinutes = 360
+        updateBackup          = $true
+        updateBackupKeep      = 1
     }
     $json = $настройки | ConvertTo-Json -Depth 4
     $utf8БезBOM = New-Object System.Text.UTF8Encoding($false)
@@ -147,11 +160,14 @@ try {
         $true)
 
     $хеш = (Get-FileHash -LiteralPath $архив -Algorithm SHA256).Hash.ToLower()
+    $хешФайл = "$архив.sha256"
+    [System.IO.File]::WriteAllText($хешФайл, ($хеш + "  " + (Split-Path -Leaf $архив) + "`n"), $utf8БезBOM)
     $размер = [math]::Round((Get-Item -LiteralPath $архив).Length / 1MB, 1)
     Write-Host ''
     Write-Host "Готово: $архив"
     Write-Host "Размер: $размер МБ"
     Write-Host "SHA256: $хеш"
+    Write-Host "Файл суммы: $хешФайл"
 } finally {
     if (-not $KeepStaging -and (Test-Path -LiteralPath $staging)) {
         Remove-Item -LiteralPath $staging -Recurse -Force -ErrorAction SilentlyContinue

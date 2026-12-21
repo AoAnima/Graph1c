@@ -525,6 +525,39 @@
     <pre id="журналСправки" class="журнал-справки"></pre>
   </div>
 
+  <div class="справка-блок" id="обновлениеБлок" aria-label="Обновление программы">
+    <div class="card-head" style="margin-bottom:4px">
+      <h3>Обновление программы</h3>
+      <span class="muted-note" id="версияОбновления"></span>
+    </div>
+    <div class="muted-note" id="статусОбновления" style="white-space:pre-line">проверка статуса…</div>
+    <div class="btn-row">
+      <button type="button" id="кнопкаПроверитьОбновление" class="btn" title="Запросить последний релиз на GitHub">Проверить обновления</button>
+      <button type="button" id="кнопкаУстановитьОбновление" class="primary" disabled title="Скачать релиз, заменить файлы и перезапустить runner">Установить обновление</button>
+    </div>
+    <details class="how" style="margin-top:8px">
+      <summary>Настройки обновления</summary>
+      <div class="body">
+        <div class="grid2">
+          <label style="margin:0"><input type="checkbox" id="обновлениеАвто"> Проверять автоматически</label>
+          <label style="margin:0"><input type="checkbox" id="обновлениеКопия"> Копия data\db</label>
+        </div>
+        <label for="обновлениеРепозиторий">Репозиторий GitHub (owner/name)</label>
+        <input type="text" id="обновлениеРепозиторий" placeholder="AoAnima/Graph1c" spellcheck="false">
+        <label for="обновлениеТокен">Токен GitHub для приватного репозитория</label>
+        <input type="password" id="обновлениеТокен" placeholder="оставьте пустым, чтобы не менять" spellcheck="false" autocomplete="off">
+        <label style="margin:0"><input type="checkbox" id="обновлениеОчиститьТокен"> Очистить сохранённый токен</label>
+        <div id="подсказкаТокена" class="muted-note"></div>
+        <div class="grid2">
+          <div><label for="обновлениеИнтервал">Интервал, минут</label><input type="number" id="обновлениеИнтервал" min="1" max="10080" value="360"></div>
+          <div><label for="обновлениеКопий">Хранить копий</label><input type="number" id="обновлениеКопий" min="1" max="20" value="1"></div>
+        </div>
+        <div class="btn-row"><button type="button" id="кнопкаСохранитьОбновление" class="btn">Сохранить настройки обновления</button></div>
+        <div id="статусНастроекОбновления" class="muted-note"></div>
+      </div>
+    </details>
+  </div>
+
   <div class="btn-row">
     <a class="link-btn" href="/roles.html">К карте ролей</a>
     <a class="link-btn" href="/flat_dom.html">К карте графа</a>
@@ -581,6 +614,8 @@ let таймер = null;   // опрос идёт, пока операция н�
 let текущая = "";
 let последнийИсточникГлавы8 = "";
 let последнийСнимокОпераций = "";
+let формаОбновленияЗаполнена = false;
+let таймерОжиданияОбновления = null;
 
 // Сайдбар конфигураций и форма создания: ?new=1 означает «открыть ту же
 // страницу с пустой формой», а не другую страницу.
@@ -667,6 +702,7 @@ function рисоватьСостояние(данные) {
   const версияСправки = document.getElementById("версияСправки");
   if (версияСправки) версияСправки.textContent = "бинарь " + версия;
   рисоватьСправку(данные.help || {}, данные.service || {});
+  рисоватьОбновление(данные.update || null);
   const кнопкаHelp = document.getElementById("кнопкаHelpBuild");
   const кнопкаGuide = document.getElementById("кнопкаGuideLoad");
   if (кнопкаHelp) кнопкаHelp.disabled = Boolean(данные.busy);
@@ -721,6 +757,81 @@ function рисоватьСправку(справка, сервис) {
   if (дата) {
     дата.style.whiteSpace = "pre-line";
     дата.textContent = части.join("\n");
+  }
+}
+
+function рисоватьОбновление(обн) {
+  window.__последнееОбновление = обн || null;
+  const блокСтатуса = document.getElementById("статусОбновления");
+  const кнопкаПроверить = document.getElementById("кнопкаПроверитьОбновление");
+  const кнопкаУстановить = document.getElementById("кнопкаУстановитьОбновление");
+  if (!блокСтатуса) return;
+  if (!обн) {
+    блокСтатуса.textContent = "статус обновления недоступен";
+    if (кнопкаПроверить) кнопкаПроверить.disabled = true;
+    if (кнопкаУстановить) кнопкаУстановить.disabled = true;
+    return;
+  }
+  const версия = document.getElementById("версияОбновления");
+  if (версия) версия.textContent = "версия " + (обн.current || "dev");
+  if (обн.enabled === false) {
+    блокСтатуса.textContent = "служба обновления не подключена";
+    if (кнопкаПроверить) кнопкаПроверить.disabled = true;
+    if (кнопкаУстановить) кнопкаУстановить.disabled = true;
+    return;
+  }
+  const части = [];
+  const сост = обн.state || "idle";
+  if (сост === "checking") {
+    части.push("проверка релизов GitHub…");
+  } else if (сост === "installing" || обн.updateStarted) {
+    части.push("запущено обновление до " + (обн.latest || обн.tag || "…") + ": runner остановится и перезапустится автоматически");
+  } else if (обн.available) {
+    части.push("доступно обновление " + (обн.latest || обн.tag || ""));
+  } else if (сост === "up_to_date") {
+    части.push("обновлений нет: установлена последняя версия");
+  } else if (сост === "error") {
+    части.push("ошибка проверки или установки");
+  } else {
+    части.push("проверка ещё не выполнялась");
+  }
+  if (обн.lastCheck) части.push("последняя проверка: " + обн.lastCheck);
+  if (обн.repo) части.push("репозиторий: " + обн.repo + (обн.hasToken ? " (токен задан)" : " (токен не задан)"));
+  if (обн.error) части.push("ошибка: " + обн.error);
+  const lr = обн.lastResult;
+  if (lr) {
+    const имена = {ok: "успешно", failed: "ошибка", rolled_back: "выполнен откат", running: "выполняется", cancelled: "прервано"};
+    let строка = "последняя попытка: " + (имена[lr.status] || lr.status || "");
+    if (lr.from || lr.to) строка += " (" + (lr.from || "?") + " → " + (lr.to || "?") + ")";
+    if (lr.time) строка += " " + lr.time;
+    if (lr.message) строка += "\n" + lr.message;
+    части.push(строка);
+  }
+  if (обн.logFile && (обн.error || (lr && lr.status !== "ok"))) {
+    части.push("журнал: " + обн.logFile);
+  }
+  блокСтатуса.textContent = части.join("\n");
+  if (кнопкаПроверить) кнопкаПроверить.disabled = (сост === "checking" || сост === "installing" || Boolean(обн.updateStarted));
+  if (кнопкаУстановить) кнопкаУстановить.disabled = !обн.available || сост === "checking" || сост === "installing" || Boolean(обн.updateStarted);
+
+  const полеАвто = document.getElementById("обновлениеАвто");
+  const полеКопия = document.getElementById("обновлениеКопия");
+  const полеРепозиторий = document.getElementById("обновлениеРепозиторий");
+  const полеИнтервал = document.getElementById("обновлениеИнтервал");
+  const полеКопий = document.getElementById("обновлениеКопий");
+  const подсказка = document.getElementById("подсказкаТокена");
+  if (подсказка) {
+    подсказка.textContent = обн.hasToken
+      ? "Токен сохранён. Оставьте поле пустым, чтобы не менять его."
+      : "Токен не задан. Для приватного репозитория укажите GitHub token с доступом к репозиторию.";
+  }
+  if (!формаОбновленияЗаполнена) {
+    if (полеАвто) полеАвто.checked = Boolean(обн.auto);
+    if (полеКопия) полеКопия.checked = обн.backup !== false;
+    if (полеРепозиторий) полеРепозиторий.value = обн.repo || "";
+    if (полеИнтервал) полеИнтервал.value = обн.intervalMinutes || 360;
+    if (полеКопий) полеКопий.value = обн.backupKeep || 1;
+    формаОбновленияЗаполнена = true;
   }
 }
 
@@ -1241,6 +1352,109 @@ document.getElementById('кнопкаОценитьВыгрузку')?.addEventL
 document.getElementById('кнопкаИстория')?.addEventListener('click', загрузитьИсторию);
 document.getElementById('кнопкаHelpBuild')?.addEventListener('click', () => запустить("help-build", document.getElementById('кнопкаHelpBuild')));
 document.getElementById('кнопкаGuideLoad')?.addEventListener('click', () => запустить("guide-load", document.getElementById('кнопкаGuideLoad')));
+
+async function проверитьОбновление() {
+  const кнопка = document.getElementById("кнопкаПроверитьОбновление");
+  if (кнопка) кнопка.disabled = true;
+  try {
+    const ответ = await запрос("/api/update/check", {method: "POST"});
+    if (!ответ.ok) {
+      throw new Error(ответ.error || "не удалось проверить обновления");
+    }
+    if (ответ.update) рисоватьОбновление(ответ.update);
+    await обновитьСписок();
+    if (ответ.update && ответ.update.available) {
+      сказать("доступно обновление " + (ответ.update.latest || ответ.update.tag), "хорошо");
+    } else {
+      сказать("обновлений нет", "обычно");
+    }
+  } catch (ошибка) {
+    сказать("проверка обновлений: " + (ошибка.message || ошибка), "плохо");
+  } finally {
+    const текущий = document.getElementById("кнопкаПроверитьОбновление");
+    if (текущий) текущий.disabled = false;
+  }
+}
+
+function следитьЗаОбновлением(стараяВерсия) {
+  if (таймерОжиданияОбновления) clearInterval(таймерОжиданияОбновления);
+  let попыток = 0;
+  таймерОжиданияОбновления = setInterval(async () => {
+    попыток++;
+    if (попыток > 150) {
+      clearInterval(таймерОжиданияОбновления);
+      таймерОжиданияОбновления = null;
+      return;
+    }
+    try {
+      const ответ = await fetch("/api/health", {cache: "no-store"});
+      if (!ответ.ok) return;
+      const данные = await ответ.json();
+      if (данные && данные.version && данные.version !== стараяВерсия) {
+        clearInterval(таймерОжиданияОбновления);
+        таймерОжиданияОбновления = null;
+        window.location.reload();
+      }
+    } catch (ошибка) { /* runner перезапускается — соединение временно недоступно */ }
+  }, 2000);
+}
+
+async function установитьОбновление() {
+  const кнопка = document.getElementById("кнопкаУстановитьОбновление");
+  const обн = (window.__последнееОбновление || {});
+  const цель = обн.latest || обн.tag || "новую версию";
+  const да = window.confirm("Установить обновление " + цель + "?\n\nRunner будет штатно остановлен, сделает резервную копию data\\db и управляемых файлов, заменит файлы и перезапустится. При ошибке будет выполнен откат.");
+  if (!да) return;
+  if (кнопка) кнопка.disabled = true;
+  try {
+    const ответ = await запрос("/api/update/install", {method: "POST"});
+    if (!ответ.ok) {
+      throw new Error(ответ.error || "не удалось запустить обновление");
+    }
+    if (ответ.update) рисоватьОбновление(ответ.update);
+    const стараяВерсия = (ответ.update && ответ.update.current) || "";
+    сказать("обновление запущено: ожидаю перезапуск runner…", "обычно");
+    следитьЗаОбновлением(стараяВерсия);
+  } catch (ошибка) {
+    сказать("установка обновления: " + (ошибка.message || ошибка), "плохо");
+    if (кнопка) кнопка.disabled = false;
+  }
+}
+
+async function сохранитьНастройкиОбновления() {
+  const статус = document.getElementById("статусНастроекОбновления");
+  if (статус) { статус.className = "muted-note"; статус.textContent = "сохраняю…"; }
+  const тело = {
+    updateAuto: Boolean(document.getElementById("обновлениеАвто")?.checked),
+    updateRepo: значение("обновлениеРепозиторий"),
+    updateIntervalMinutes: parseInt(значение("обновлениеИнтервал"), 10) || 360,
+    updateBackup: Boolean(document.getElementById("обновлениеКопия")?.checked),
+    updateBackupKeep: parseInt(значение("обновлениеКопий"), 10) || 1,
+    clearUpdateToken: Boolean(document.getElementById("обновлениеОчиститьТокен")?.checked),
+  };
+  const токен = значение("обновлениеТокен");
+  if (токен) тело.updateToken = токен;
+  try {
+    await запрос("/api/settings", {
+      method: "POST",
+      headers: {"Content-Type": "application/json"},
+      body: JSON.stringify(тело),
+    });
+    const полеТокен = document.getElementById("обновлениеТокен");
+    if (полеТокен) полеТокен.value = "";
+    const очистить = document.getElementById("обновлениеОчиститьТокен");
+    if (очистить) очистить.checked = false;
+    формаОбновленияЗаполнена = false;
+    await обновитьСписок();
+    if (статус) { статус.className = "okmsg"; статус.textContent = "настройки обновления сохранены " + new Date().toLocaleTimeString(); }
+  } catch (ошибка) {
+    if (статус) { статус.className = "errmsg"; статус.textContent = "ошибка: " + (ошибка.message || ошибка); }
+  }
+}
+
+document.getElementById('кнопкаПроверитьОбновление')?.addEventListener('click', проверитьОбновление);
+document.getElementById('кнопкаУстановитьОбновление')?.addEventListener('click', установитьОбновление);
+document.getElementById('кнопкаСохранитьОбновление')?.addEventListener('click', сохранитьНастройкиОбновления);
 
 // -------------------------- конфигурации и сборка -------------------------
 

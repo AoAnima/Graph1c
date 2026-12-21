@@ -26,6 +26,7 @@ import (
 	"graph1c/internal/configs"
 	"graph1c/internal/ops"
 	"graph1c/internal/rebuild"
+	"graph1c/internal/selfupdate"
 	"graph1c/internal/store"
 	"graph1c/internal/version"
 )
@@ -125,6 +126,7 @@ func (п *Панель) ручкиОпераций(м *http.ServeMux) {
 			"db":     п.состояниеБазыС(клиентГрафа, состояниеNS, состояниеDB),
 			"schema": п.состояниеСхемыДля(клиентГрафа),
 			"help":   п.состояниеСправки(),
+			"update": п.состояниеОбновления(),
 			"service": map[string]any{
 				"ns": служNS, "db": служDB,
 			},
@@ -376,15 +378,23 @@ func (п *Панель) ручкиОпераций(м *http.ServeMux) {
 			return
 		}
 		var тело struct {
-			Выгрузка      *string `json:"cfg"`
-			Архивы        *string `json:"hbk"`
-			Сервер1С      *string `json:"server"`
-			База1С        *string `json:"ref"`
-			Пользователь1С *string `json:"user1c"`
-			ПутьКПлатформе *string `json:"v8path"`
+			Выгрузка        *string `json:"cfg"`
+			Архивы          *string `json:"hbk"`
+			Сервер1С        *string `json:"server"`
+			База1С          *string `json:"ref"`
+			Пользователь1С  *string `json:"user1c"`
+			ПутьКПлатформе  *string `json:"v8path"`
 			КаталогВыгрузки *string `json:"dumpDir"`
-			РежимВыгрузки  *string `json:"dumpMode"`
+			РежимВыгрузки   *string `json:"dumpMode"`
 			РежимОбновления *string `json:"updateMode"`
+
+			ОбновлениеАвто *bool   `json:"updateAuto"`
+			Репозиторий    *string `json:"updateRepo"`
+			Токен          *string `json:"updateToken"`
+			ОчиститьТокен  bool    `json:"clearUpdateToken"`
+			ИнтервалМинут  *int    `json:"updateIntervalMinutes"`
+			РезервнаяКопия *bool   `json:"updateBackup"`
+			ХранитьКопий   *int    `json:"updateBackupKeep"`
 		}
 		if err := json.NewDecoder(r.Body).Decode(&тело); err != nil {
 			http.Error(w, "плохой запрос: "+err.Error(), http.StatusBadRequest)
@@ -405,11 +415,51 @@ func (п *Панель) ручкиОпераций(м *http.ServeMux) {
 			присвоить(&н.каталогВыгрузки1С, тело.КаталогВыгрузки)
 			присвоить(&н.режимВыгрузки1С, тело.РежимВыгрузки)
 			присвоить(&н.режимОбновления1С, тело.РежимОбновления)
+
+			if тело.ОбновлениеАвто != nil {
+				н.обновлениеАвто = *тело.ОбновлениеАвто
+			}
+			if тело.Репозиторий != nil {
+				репо := selfupdate.НормализоватьРепозиторий(*тело.Репозиторий)
+				if репо == "" {
+					репо = selfupdate.РепозиторийПоУмолчанию
+				}
+				н.репозиторийОбновлений = репо
+			}
+			if тело.ОчиститьТокен {
+				н.токенОбновлений = ""
+			} else if тело.Токен != nil && strings.TrimSpace(*тело.Токен) != "" {
+				н.токенОбновлений = strings.TrimSpace(*тело.Токен)
+			}
+			if тело.ИнтервалМинут != nil {
+				минут := *тело.ИнтервалМинут
+				if минут < 1 {
+					минут = 1
+				}
+				if минут > 7*24*60 {
+					минут = 7 * 24 * 60
+				}
+				н.интервалОбновленийМинут = минут
+			}
+			if тело.РезервнаяКопия != nil {
+				н.резервнаяКопияОбновления = *тело.РезервнаяКопия
+			}
+			if тело.ХранитьКопий != nil {
+				копий := *тело.ХранитьКопий
+				if копий < 1 {
+					копий = 1
+				}
+				if копий > 20 {
+					копий = 20
+				}
+				н.числоКопийОбновления = копий
+			}
 		})
 		п.сохранитьНастройки()
 		сн := п.текущиеНастройки()
+		п.применитьНастройкиОбновления()
 		п.обновитьПутиСправки(сн.каталогПлатформы, false, сн.путьИсточникаГлавы8)
-		отдать(w, map[string]any{"ok": true, "settings": п.снимокНастроек()})
+		отдать(w, map[string]any{"ok": true, "settings": п.снимокНастроекПубличный()})
 	})
 }
 
