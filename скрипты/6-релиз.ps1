@@ -9,9 +9,11 @@
 #   web\*                              (статикa панели)
 #   migrations\                        (внешние версионированные миграции схемы)
 #   schema.surql                       (справочная сводка схемы)
-#   *.md                               (инструкции и документация)
 #   справка\*                          (глава 8 для guide-load)
 #   data\db\                           (пустой каталог данных, если его нет)
+#
+# Корневые *.md в пакет не входят: инструкции и документация лежат в
+# репозитории, а в пакете остаётся только bin\ИНСТРУКЦИЯ_MCP_ДЛЯ_АГЕНТОВ.md.
 #
 # SurrealDB и stdio-обёртка намеренно НЕ входят в релиз:
 #   surrealdb\surreal.exe кладётся на сервере отдельно (см. УСТАНОВКА.md);
@@ -100,8 +102,8 @@ try {
     }
     if (-not (ПроверитьGUI $runner)) { Ошибка 'graph1c-runner.exe не GUI (PE Subsystem != 2)' }
 
-    # --- статика, миграции, документация и глава 8 ---
-    Шаг 'Копирую web, migrations, schema.surql, документацию, главу 8, иконку и инструкцию'
+    # --- статика, миграции, справка и памятка агенту ---
+    Шаг 'Копирую web, migrations, schema.surql, главу 8, иконку и памятку агенту'
     Copy-Item -Path (Join-Path $корень 'web\*') -Destination (Join-Path $staging 'web') -Recurse
     $миграции = Join-Path $корень 'migrations'
     if (-not (Test-Path -LiteralPath (Join-Path $миграции 'service')) -or -not (Test-Path -LiteralPath (Join-Path $миграции 'graph'))) {
@@ -109,9 +111,6 @@ try {
     }
     Copy-Item -LiteralPath $миграции -Destination (Join-Path $staging 'migrations') -Recurse
     Copy-Item -LiteralPath (Join-Path $корень 'schema.surql') -Destination (Join-Path $staging 'schema.surql')
-    Get-ChildItem -LiteralPath $корень -Filter '*.md' -File | ForEach-Object {
-        Copy-Item -LiteralPath $_.FullName -Destination (Join-Path $staging $_.Name)
-    }
     $справка = Join-Path $staging 'справка'
     $главаФайлы = @(Get-ChildItem -LiteralPath $корень -File -ErrorAction SilentlyContinue |
         Where-Object { $_.Extension -ieq '.htm' -or $_.Extension -ieq '.html' })

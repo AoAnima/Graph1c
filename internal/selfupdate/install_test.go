@@ -176,8 +176,8 @@ func TestУстановщикУспешноеОбновление(t *testing.T) 
 	if got := прочитать(t, корень, "migrations/graph/0001_graph.surql"); got != "new-graph" {
 		t.Errorf("migrations=%q", got)
 	}
-	if got := прочитать(t, корень, "README.md"); got != "new-readme" {
-		t.Errorf("README=%q", got)
+	if got := прочитать(t, корень, "README.md"); got != "old-readme" {
+		t.Errorf("корневой md из архива не должен устанавливаться: %q", got)
 	}
 	if got := прочитать(t, корень, "справка/guide.htm"); got != "new-guide" {
 		t.Errorf("справка=%q", got)
