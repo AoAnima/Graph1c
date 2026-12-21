@@ -11,7 +11,6 @@ package ingest_test
 
 import (
 	"os"
-	"path/filepath"
 	"strings"
 	"testing"
 
@@ -46,11 +45,7 @@ func TestЧастичнаяЗагрузкаСохраняетВидИТело(t 
 	if ошибка := rebuild.СнестиТаблицы(к); ошибка != nil {
 		t.Fatalf("снос таблиц: %v", ошибка)
 	}
-	схема, ошибка := os.ReadFile(filepath.Join(кореньРепозитория(t), "schema.surql"))
-	if ошибка != nil {
-		t.Fatalf("чтение схемы: %v", ошибка)
-	}
-	if _, ошибка := к.Выполнить(string(схема)); ошибка != nil {
+	if ошибка := rebuild.НакатитьСхему(к, тихий); ошибка != nil {
 		t.Fatalf("применение схемы: %v", ошибка)
 	}
 

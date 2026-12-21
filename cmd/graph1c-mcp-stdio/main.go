@@ -4,6 +4,7 @@ import (
 	"bufio"
 	"bytes"
 	"context"
+	"crypto/tls"
 	"encoding/json"
 	"errors"
 	"flag"
@@ -67,15 +68,22 @@ func main() {
 		"таймаут HTTP-запроса; должен быть больше per-tool таймаута сервера")
 	повторы := flag.Int("retries", 2,
 		"сколько раз повторять идемпотентное чтение при обрыве соединения")
+	токен := flag.String("token", os.Getenv("GRAPH1C_TOKEN"),
+		"токен доступа к /mcp; если не задан, берётся из переменной GRAPH1C_TOKEN")
+	небезопасно := flag.Bool("insecure", os.Getenv("GRAPH1C_INSECURE_TLS") != "",
+		"не проверять сертификат HTTPS (для самоподписанного сертификата graph1c-runner)")
 	flag.Parse()
 
 	клиент := &http.Client{Timeout: *таймаут}
+	if *небезопасно {
+		клиент.Transport = &http.Transport{TLSClientConfig: &tls.Config{InsecureSkipVerify: true}}
+	}
 	вход := bufio.NewReaderSize(os.Stdin, 1<<20)
 
 	for {
 		строка, ошибкаЧтения := вход.ReadBytes('\n')
 		if len(bytes.TrimSpace(строка)) > 0 {
-			ошибка := обработатьСтроку(клиент, *адрес, bytes.TrimSpace(строка), os.Stdout, *повторы)
+			ошибка := обработатьСтрокуСТокеном(клиент, *адрес, bytes.TrimSpace(строка), os.Stdout, *повторы, *токен)
 			if ошибка != nil {
 				fmt.Fprintln(os.Stderr, "graph1c-mcp-stdio:", ошибка)
 			}
@@ -96,6 +104,10 @@ func main() {
 // JSON-RPC-ошибку с тем же id. Уведомления без id не получают ничего — даже
 // если транспорт упал: ответ на уведомление запрещён спецификацией.
 func обработатьСтроку(клиент *http.Client, адрес string, сообщение []byte, выход io.Writer, повторы int) error {
+	return обработатьСтрокуСТокеном(клиент, адрес, сообщение, выход, повторы, "")
+}
+
+func обработатьСтрокуСТокеном(клиент *http.Client, адрес string, сообщение []byte, выход io.Writer, повторы int, токен string) error {
 	var разобранное сообщениеJSON
 	if ошибка := json.Unmarshal(сообщение, &разобранное); ошибка != nil {
 		// id неизвестен: JSON-RPC требует в этом случае null.
@@ -104,7 +116,7 @@ func обработатьСтроку(клиент *http.Client, адрес stri
 	}
 	уведомление := len(разобранное.ID) == 0
 
-	тело, ошибка := доставить(клиент, адрес, сообщение, разобранное.Method, повторы)
+	тело, ошибка := доставить(клиент, адрес, сообщение, разобранное.Method, повторы, токен)
 	if ошибка != nil {
 		if уведомление {
 			return ошибка
@@ -140,14 +152,14 @@ func обработатьСтроку(клиент *http.Client, адрес stri
 // Повторяем только обрыв соединения до получения ответа. Таймаут и ошибка
 // базы не повторяются: первый уже съел всё отведённое время, вторая не станет
 // успешной от повтора.
-func доставить(клиент *http.Client, адрес string, сообщение []byte, метод string, повторы int) ([]byte, error) {
+func доставить(клиент *http.Client, адрес string, сообщение []byte, метод string, повторы int, токен string) ([]byte, error) {
 	попыток := повторы + 1
 	if попыток < 1 {
 		попыток = 1
 	}
 	var последняя error
 	for попытка := 1; попытка <= попыток; попытка++ {
-		тело, ошибка := переслать(клиент, адрес, сообщение)
+		тело, ошибка := переслать(клиент, адрес, сообщение, токен)
 		if ошибка == nil {
 			return тело, nil
 		}
@@ -181,7 +193,7 @@ func повторДопустим(метод string, err error) bool {
 }
 
 // переслать отправляет одно MCP JSON-RPC сообщение в HTTP endpoint.
-func переслать(клиент *http.Client, адрес string, сообщение []byte) ([]byte, error) {
+func переслать(клиент *http.Client, адрес string, сообщение []byte, токен string) ([]byte, error) {
 	запрос, ошибка := http.NewRequest(http.MethodPost, адрес, bytes.NewReader(сообщение))
 	if ошибка != nil {
 		return nil, &ошибкаОбмена{
@@ -192,6 +204,9 @@ func переслать(клиент *http.Client, адрес string, сообщ
 	}
 	запрос.Header.Set("Content-Type", "application/json")
 	запрос.Header.Set("Accept", "application/json")
+	if токен = strings.TrimSpace(токен); токен != "" {
+		запрос.Header.Set("Authorization", "Bearer "+токен)
+	}
 
 	ответ, ошибка := клиент.Do(запрос)
 	if ошибка != nil {
@@ -218,6 +233,9 @@ func переслать(клиент *http.Client, адрес string, сообщ
 		текст := strings.TrimSpace(string(тело))
 		if текст == "" {
 			текст = ответ.Status
+		}
+		if ответ.StatusCode == http.StatusUnauthorized {
+			текст += ". Укажите токен доступа через -token или переменную GRAPH1C_TOKEN"
 		}
 		return nil, &ошибкаОбмена{
 			вид:     "http",

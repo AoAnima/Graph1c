@@ -147,6 +147,10 @@ func (п *Панель) зарегистрироватьAPIКонфигурац�
 		отдать(w, map[string]any{"ok": true, "config": конфигурация, "task": задача})
 	})
 
+	// «Построить граф из ZIP-архива»: загрузить архив с компьютера, распаковать
+	// в data\dumps\<id> и поставить задачу полной сборки.
+	mux.HandleFunc("/api/configs/archive", п.обработатьАрхивНовойКонфигурации)
+
 	mux.HandleFunc("/api/configs", func(w http.ResponseWriter, r *http.Request) {
 		switch r.Method {
 		case http.MethodGet:
@@ -176,6 +180,12 @@ func (п *Панель) зарегистрироватьAPIКонфигурац�
 			п.обработатьЗадачуКонфигурации(w, r, id, "load")
 		case r.Method == http.MethodPost && действие == "update":
 			п.обработатьЗадачуКонфигурации(w, r, id, "update")
+		case r.Method == http.MethodPost && действие == "update-archive":
+			п.обработатьАрхивКонфигурации(w, r, id, "update")
+		case r.Method == http.MethodPost && действие == "rebuild-archive":
+			п.обработатьАрхивКонфигурации(w, r, id, "rebuild")
+		case r.Method == http.MethodPost && действие == "rename":
+			п.обработатьПереименоватьКонфигурацию(w, r, id)
 		case r.Method == http.MethodPost && действие == "select":
 			п.обработатьВыбратьКонфигурацию(w, r, id)
 		case r.Method == http.MethodPost && действие == "default":
@@ -286,6 +296,27 @@ func (п *Панель) обработатьЗадачуКонфигурации
 		return
 	}
 	отдать(w, задача)
+}
+
+// обработатьПереименоватьКонфигурацию меняет только отображаемое название.
+func (п *Панель) обработатьПереименоватьКонфигурацию(w http.ResponseWriter, r *http.Request, id string) {
+	if п.менеджерКонфигураций == nil {
+		http.Error(w, "менеджер конфигураций не настроен", http.StatusServiceUnavailable)
+		return
+	}
+	var тело struct {
+		Title string `json:"title"`
+	}
+	if err := json.NewDecoder(r.Body).Decode(&тело); err != nil {
+		ошибка(w, fmt.Errorf("не удалось разобрать запрос: %w", err))
+		return
+	}
+	конфигурация, err := п.менеджерКонфигураций.Переименовать(id, тело.Title)
+	if err != nil {
+		ошибка(w, err)
+		return
+	}
+	отдать(w, map[string]any{"ok": true, "config": конфигурация})
 }
 
 // обработатьВыбратьКонфигурацию переключает только активную для просмотра

@@ -62,7 +62,10 @@ func (п *Панель) статистикаБазы() map[string]any {
 	}
 
 	счётчики := map[string]int{}
-	таблицы := []string{"cfg_object", "cfg_module", "cfg_declaration", "cfg_call", "cfg_ref", "cfg_use", "cfg_method", "cfg_call_freq", "help_doc"}
+	// Справка help_doc живёт в служебной БД и в карточку выбранной
+	// конфигурации не входит — её показывает отдельный блок «Справка и
+	// синтаксический помощник».
+	таблицы := []string{"cfg_object", "cfg_module", "cfg_declaration", "cfg_call", "cfg_ref", "cfg_use", "cfg_method", "cfg_call_freq"}
 	мета := map[string]any{}
 	типы := []map[string]any{}
 

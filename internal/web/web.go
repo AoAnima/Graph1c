@@ -26,7 +26,9 @@ import (
 	"graph1c/internal/dbase"
 	"graph1c/internal/ops"
 	"graph1c/internal/paths"
+	"graph1c/internal/reference"
 	"graph1c/internal/store"
+	"graph1c/internal/version"
 )
 
 // Узел — объект конфигурации в графе. Форма ответа совпадает с оригиналом.
@@ -173,6 +175,11 @@ type Панель struct {
 	к       *store.Клиент
 	каталог string
 
+	// кСервиса — постоянный клиент служебной БД graph1c/graph1c. Поле к
+	// подменяется выбранной конфигурацией при каждом запросе, а справка,
+	// псевдонимы и справочник главы 8 живут только в служебной БД.
+	кСервиса *store.Клиент
+
 	// граф — снимок того, что панель показывает из базы: объекты, связи и
 	// модули. Снимок неизменяемый. После операции строится новый и подменяет
 	// указатель, поэтому читатели не блокируются и никогда не видят граф,
@@ -221,6 +228,15 @@ type Панель struct {
 	менеджерКонфигураций *МенеджерКонфигураций
 	контекстМьютекс      sync.Mutex
 	активнаяКонфигурация string
+
+	// Вход в панель и токены доступа к MCP. nil — проверка выключена
+	// (используется в тестах панели без сервисной базы).
+	администратор *Администратор
+	токены        *МенеджерТокенов
+
+	// справка — общий сервис автозагрузки справки платформы и справочника
+	// запросов; nil в тестах панели без фоновой загрузки.
+	справка *reference.Служба
 
 	// путьНастроек — JSON-файл рядом с бинарём для запоминания путей (cfg/hbk).
 	путьНастроек string
@@ -306,6 +322,10 @@ func Новая(к *store.Клиент, каталогWeb, выгрузка stri
 		управляемаяБД: соединение.УправляемаяБД,
 		путьНастроек:  соединение.ПутьНастроек,
 	}
+	if соединение.Адрес != "" {
+		п.кСервиса = store.Создать(соединение.Адрес, соединение.Пользователь,
+			соединение.Пароль, соединение.Пространство, соединение.База)
+	}
 	п.настройки.Store(настройки)
 	if err := п.перечитатьГраф(); err != nil {
 		log.Printf("ВНИМАНИЕ: не удалось загрузить граф (БД пустая/недоступна?): %v", err)
@@ -319,9 +339,14 @@ func Новая(к *store.Клиент, каталогWeb, выгрузка stri
 	return п, nil
 }
 
-// спросить выполняет один запрос и раскладывает ответ.
+// спросить выполняет один запрос по выбранной конфигурации и раскладывает ответ.
 func (п *Панель) спросить(запрос string, куда any) error {
-	ответы, err := п.к.Выполнить(запрос)
+	return п.спроситьУ(п.к, запрос, куда)
+}
+
+// спроситьУ выполняет один запрос указанным клиентом.
+func (п *Панель) спроситьУ(к *store.Клиент, запрос string, куда any) error {
+	ответы, err := к.Выполнить(запрос)
 	if err != nil {
 		return err
 	}
@@ -333,6 +358,18 @@ func (п *Панель) спросить(запрос string, куда any) erro
 		return nil
 	}
 	return json.Unmarshal([]byte(строка), куда)
+}
+
+// клиентСервиса возвращает постоянный клиент служебной БД graph1c/graph1c.
+// В тестах без полного соединения допускается откат на п.к.
+func (п *Панель) клиентСервиса() *store.Клиент {
+	if п.кСервиса != nil {
+		return п.кСервиса
+	}
+	if п.адрес != "" {
+		return store.Создать(п.адрес, п.пользователь, п.пароль, п.пространство, п.база)
+	}
+	return п.к
 }
 
 // прочитатьГраф читает объекты, связи и модули четырьмя запросами.
@@ -460,6 +497,10 @@ func (п *Панель) Обработчик() http.Handler {
 	// удаление и выбор. Эти маршруты не требуют выбранной конфигурации.
 	п.зарегистрироватьAPIКонфигураций(м)
 
+	// Вход в панель и токены доступа к MCP.
+	п.ручкиАвторизации(м)
+	п.ручкиТокенов(м)
+
 	// MCP endpoint для агентов (HTTP transport протокола MCP).
 	м.HandleFunc("/mcp", func(w http.ResponseWriter, r *http.Request) {
 		if п.обработчикMCP == nil {
@@ -539,8 +580,17 @@ func (п *Панель) Обработчик() http.Handler {
 		отдать(w, о)
 	})
 
-	// Описание метода из справки платформы. Та же логика, что у /api/source:
-	// справка лежит в help_doc, читать её оттуда напрямую.
+	// Версия бинаря и доступность сервиса. Ручка не зависит от выбранной
+	// конфигурации и отвечает одной строкой JSON.
+	м.HandleFunc("/api/health", func(w http.ResponseWriter, r *http.Request) {
+		отдать(w, map[string]any{
+			"ok":      true,
+			"version": version.Значение(),
+		})
+	})
+
+	// Описание метода из справки платформы. Справка лежит в служебной БД
+	// graph1c/graph1c (help_doc и cfg_alias), а не в базе конфигурации.
 	м.HandleFunc("/api/help", func(w http.ResponseWriter, r *http.Request) {
 		имя := r.URL.Query().Get("name")
 		if имя == "" {
@@ -672,6 +722,8 @@ func (п *Панель) Обработчик() http.Handler {
 		"/roles":         "roles.html",
 		"/ops.html":      "ops.html",
 		"/ops":           "ops.html",
+		"/tokens.html":   "tokens.html",
+		"/tokens":        "tokens.html",
 	} {
 		м.HandleFunc(адрес, п.отдатьФайл(имя))
 	}
@@ -688,12 +740,18 @@ func (п *Панель) Обработчик() http.Handler {
 	} {
 		м.HandleFunc(имя, п.отдатьФайл(файл))
 	}
-	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+	базовый := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if strings.HasPrefix(r.URL.Path, "/api/") &&
 			!strings.HasPrefix(r.URL.Path, "/api/configs") &&
 			!strings.HasPrefix(r.URL.Path, "/api/tasks") &&
 			!strings.HasPrefix(r.URL.Path, "/api/settings") &&
-			!strings.HasPrefix(r.URL.Path, "/api/ops") {
+			!strings.HasPrefix(r.URL.Path, "/api/ops") &&
+			!strings.HasPrefix(r.URL.Path, "/api/health") &&
+			!strings.HasPrefix(r.URL.Path, "/api/tokens") &&
+			!strings.HasPrefix(r.URL.Path, "/api/admin") &&
+			!strings.HasPrefix(r.URL.Path, "/api/login") &&
+			!strings.HasPrefix(r.URL.Path, "/api/logout") &&
+			!strings.HasPrefix(r.URL.Path, "/api/session") {
 			// Один воркер контекста: пока запрос читает граф, другой запрос
 			// не может подменить хранилище и снимки другой конфигурации.
 			п.контекстМьютекс.Lock()
@@ -709,6 +767,7 @@ func (п *Панель) Обработчик() http.Handler {
 		}
 		м.ServeHTTP(w, r)
 	})
+	return п.защитаПанели(базовый)
 }
 
 func отдать(w http.ResponseWriter, v any) {

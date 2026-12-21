@@ -9,9 +9,13 @@ PASS   = root
 NS     = graph1c
 DBNAME = graph1c
 LISTEN = 127.0.0.1:8099
-CFG    ?=
+CFG    ?= 
 DBBIN  ?= surrealdb/surreal.exe
 DBDATA ?= data/db
+# Версия бинаря подставляется в internal/version.Version через -ldflags -X.
+# Релизный скрипт передаёт сюда метку времени; для локальной сборки можно
+# задать явно: make build VERSION=20261218-1200.
+VERSION ?= dev
 
 .PHONY: all build run serve mcp ingest update rebuild verify health apply-schema help-build guide-load queries-load test test-race check vet clean
 
@@ -20,8 +24,8 @@ all: build
 build:
 	# windowsgui убирает чёрное окно консоли у трей-приложения: runner живёт
 	# в системном лотке, а его журнал нужен только при запуске из терминала.
-	go build -ldflags "-H=windowsgui" -o $(BINARY) ./cmd/graph1c-runner
-	go build -o $(STDIO) ./cmd/graph1c-mcp-stdio
+	go build -ldflags "-H=windowsgui -X graph1c/internal/version.Version=$(VERSION)" -o $(BINARY) ./cmd/graph1c-runner
+	go build -ldflags "-X graph1c/internal/version.Version=$(VERSION)" -o $(STDIO) ./cmd/graph1c-mcp-stdio
 
 # Запуск сервиса: SurrealDB + web-панель + MCP HTTP endpoint (один бинарь, без режимов)
 run: build
@@ -34,7 +38,7 @@ mcp: build
 	$(STDIO) -url http://$(LISTEN)/mcp
 
 apply-schema: build
-	$(BINARY) apply-schema -addr $(ADDR) -user $(USER) -pass $(PASS) -ns $(NS) -db $(DBNAME)
+	$(BINARY) apply -addr $(ADDR) -user $(USER) -pass $(PASS) -ns $(NS) -db $(DBNAME)
 
 ingest: build
 	$(BINARY) ingest -addr $(ADDR) -user $(USER) -pass $(PASS) -ns $(NS) -db $(DBNAME) -cfg "$(CFG)"

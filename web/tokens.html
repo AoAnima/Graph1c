@@ -1,0 +1,654 @@
+<!DOCTYPE html>
+<html lang="ru" data-theme="dark">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Токены MCP - graph1c</title>
+<style>
+  :root { --radius: 14px; --gap: 14px; --transition: .18s ease; }
+  :root[data-theme="dark"] {
+    --bg: #1a1026;
+    --bg2: #241b2f;
+    --panel: #262335;
+    --panel2: #2f2942;
+    --border: #4a3a63;
+    --text: #f2e9ff;
+    --muted: #b8a7d1;
+    --accent: #ff7edb;
+    --accent2: #36f9f6;
+    --accent3: #fede5d;
+    --ok: #72f1b8;
+    --warn: #fede5d;
+    --bad: #fe4450;
+    --input-bg: #1f1a2e;
+    --shadow: 0 10px 30px rgba(0,0,0,.35);
+    --glow: 0 0 0 1px rgba(255,126,219,.15), 0 0 24px rgba(54,249,246,.06);
+  }
+  :root[data-theme="light"] {
+    --bg: #f3f8ff;
+    --bg2: #eaf3ff;
+    --panel: #ffffff;
+    --panel2: #f7fbff;
+    --border: #d6e6f7;
+    --text: #24344a;
+    --muted: #627894;
+    --accent: #4d8fd6;
+    --accent2: #6aa9e9;
+    --accent3: #8bbce8;
+    --ok: #3f9d6a;
+    --warn: #d79a2b;
+    --bad: #d95f6a;
+    --input-bg: #fbfdff;
+    --shadow: 0 8px 24px rgba(77,122,168,.10);
+    --glow: 0 0 0 1px rgba(106,169,233,.12);
+  }
+  * { box-sizing: border-box; }
+  [hidden] { display: none !important; }
+  body { margin: 0; font-family: Inter, Segoe UI, Arial, sans-serif; background: linear-gradient(180deg, var(--bg), var(--bg2)); color: var(--text); min-height: 100vh; }
+  a { color: var(--accent2); }
+  .page { max-width: 1120px; margin: 0 auto; padding: 20px; }
+  .topbar { display: flex; justify-content: space-between; align-items: flex-start; gap: 16px; margin-bottom: 18px; flex-wrap: wrap; }
+  .title h1 { margin: 0; font-size: 30px; letter-spacing: .02em; }
+  .title p { margin: 6px 0 0; color: var(--muted); max-width: 760px; line-height: 1.45; }
+  .topbar-actions { display: flex; gap: 10px; align-items: center; flex-wrap: wrap; }
+  .link-btn { display: inline-flex; align-items: center; padding: 10px 14px; border-radius: 10px; border: 1px solid var(--border); background: var(--panel); color: var(--text); text-decoration: none; cursor: pointer; font-weight: 600; font-size: 14px; }
+  .link-btn:hover { border-color: var(--accent2); }
+  .theme-switch { display: flex; background: var(--panel); border: 1px solid var(--border); border-radius: 999px; padding: 4px; gap: 4px; box-shadow: var(--glow); }
+  .theme-switch button { border: 0; background: transparent; color: var(--muted); padding: 8px 14px; border-radius: 999px; cursor: pointer; font-weight: 600; }
+  .theme-switch button.active { background: linear-gradient(135deg, var(--accent), var(--accent2)); color: #1a1026; }
+  :root[data-theme="light"] .theme-switch button.active { color: white; }
+  .card { background: var(--panel); border: 1px solid var(--border); border-radius: var(--radius); padding: 16px; box-shadow: var(--shadow); margin-bottom: var(--gap); }
+  .card-head { display: flex; justify-content: space-between; align-items: center; gap: 10px; margin-bottom: 12px; flex-wrap: wrap; }
+  .card h2 { margin: 0; font-size: 18px; }
+  .muted-note { color: var(--muted); font-size: 12px; line-height: 1.45; }
+  label { display: block; margin: 10px 0 6px; color: var(--muted); font-size: 13px; }
+  input[type="text"], input[type="date"] {
+    width: 100%; padding: 10px 12px; border-radius: 10px; border: 1px solid var(--border);
+    background: var(--input-bg); color: var(--text); outline: none; font-size: 14px; min-height: 40px;
+  }
+  input[type="text"]:focus, input[type="date"]:focus { border-color: var(--accent2); box-shadow: 0 0 0 3px color-mix(in srgb, var(--accent2) 14%, transparent); }
+  .grid2 { display: grid; grid-template-columns: 1.4fr 1fr; gap: 12px; align-items: start; }
+  .grid2 label { margin-top: 0; }
+  .базы-сетка { display: grid; grid-template-columns: repeat(auto-fill, minmax(230px, 1fr)); gap: 8px; margin-top: 6px; }
+  .чекбокс {
+    display: flex; align-items: flex-start; gap: 8px; margin: 0; padding: 9px 10px;
+    border: 1px solid var(--border); border-radius: 10px; background: var(--panel2);
+    color: var(--text); cursor: pointer; font-size: 13px; line-height: 1.35;
+  }
+  .чекбокс:hover { border-color: var(--accent2); }
+  .чекбокс input[type="checkbox"] { width: 16px; height: 16px; margin: 1px 0 0; flex: none; accent-color: var(--accent); cursor: pointer; }
+  .чекбокс .id { display: block; font-size: 11px; color: var(--muted); margin-top: 2px; word-break: break-word; }
+  .метка-умолчания { display: inline-block; margin-left: 6px; padding: 1px 7px; border-radius: 999px; font-size: 10px; font-weight: 600; color: var(--accent2); border: 1px solid color-mix(in srgb, var(--accent2) 45%, var(--border)); background: color-mix(in srgb, var(--accent2) 10%, transparent); vertical-align: middle; }
+  .btn-row { display: flex; gap: 8px; flex-wrap: wrap; align-items: center; margin-top: 12px; }
+  button, .btn {
+    padding: 9px 14px; border-radius: 10px; border: 1px solid var(--border);
+    background: var(--panel2); color: var(--text); cursor: pointer; font-weight: 600; font-size: 14px;
+  }
+  button:hover:not(:disabled) { border-color: var(--accent2); }
+  button:disabled { opacity: .55; cursor: default; }
+  button.primary { background: linear-gradient(135deg, var(--accent), var(--accent2)); color: #1a1026; border: 0; }
+  :root[data-theme="light"] button.primary { color: white; }
+  button.опасно {
+    color: var(--bad); border-color: color-mix(in srgb, var(--bad) 60%, var(--border));
+    background: color-mix(in srgb, var(--bad) 10%, transparent);
+  }
+  button.опасно:hover:not(:disabled) { border-color: var(--bad); background: color-mix(in srgb, var(--bad) 18%, transparent); }
+  .error { color: var(--bad); font-size: 13px; margin-top: 8px; min-height: 1.2em; line-height: 1.4; }
+  .okmsg { color: var(--ok); font-size: 13px; margin-top: 8px; min-height: 1.2em; line-height: 1.4; }
+  .status-msg { margin-top: 10px; min-height: 1.2em; font-size: 13px; line-height: 1.4; color: var(--muted); }
+  .status-msg.ok { color: var(--ok); }
+  .status-msg.bad { color: var(--bad); }
+  #списокТокенов { display: flex; flex-direction: column; gap: 10px; }
+  .пусто { color: var(--muted); font-size: 13px; padding: 14px; border: 1px dashed var(--border); border-radius: 12px; text-align: center; }
+  .токен { border: 1px solid var(--border); background: var(--panel2); border-radius: 12px; overflow: hidden; }
+  .токен.отозван { opacity: .78; }
+  .токен-шапка {
+    width: 100%; display: flex; justify-content: space-between; align-items: center; gap: 12px;
+    padding: 12px 14px; border: 0; border-radius: 0; background: transparent; color: var(--text);
+    text-align: left; cursor: pointer; font-weight: 600;
+  }
+  .токен-шапка:hover { background: color-mix(in srgb, var(--accent2) 6%, transparent); border-color: transparent; }
+  .токен .главное { min-width: 0; display: flex; flex-direction: column; gap: 3px; }
+  .токен .имя { font-size: 15px; font-weight: 700; overflow-wrap: anywhere; }
+  .токен .срок { font-size: 12px; color: var(--muted); font-weight: 500; }
+  .токен .правый { display: flex; align-items: center; gap: 10px; flex: none; }
+  .бейдж { font-size: 11px; padding: 3px 8px; border-radius: 999px; border: 1px solid var(--border); color: var(--muted); font-weight: 600; white-space: nowrap; }
+  .бейдж.отозван, .бейдж.истёк { color: var(--bad); border-color: color-mix(in srgb, var(--bad) 55%, var(--border)); background: color-mix(in srgb, var(--bad) 10%, transparent); }
+  .шеврон { display: inline-block; transition: transform var(--transition); color: var(--muted); font-size: 14px; }
+  .токен.раскрыт .шеврон { transform: rotate(180deg); }
+  .аккордеон { border-top: 1px solid var(--border); padding: 14px; display: flex; flex-direction: column; gap: 12px; }
+  .блок { border: 1px dashed var(--border); border-radius: 12px; padding: 12px; background: color-mix(in srgb, var(--panel) 55%, transparent); }
+  .блок h3 { margin: 0 0 8px; font-size: 14px; }
+  .блок p { margin: 0; color: var(--muted); font-size: 12px; line-height: 1.45; }
+  .срок-строка { display: flex; gap: 8px; align-items: flex-end; flex-wrap: wrap; }
+  .срок-строка > div { flex: 1 1 200px; }
+  .срок-строка label { margin-top: 0; }
+  .срок-строка button { min-height: 40px; }
+  .json-head { display: flex; justify-content: space-between; align-items: center; gap: 10px; flex-wrap: wrap; margin-bottom: 8px; }
+  .json-head h3 { margin: 0; }
+  pre.json {
+    margin: 0 0 8px; padding: 12px; border-radius: 10px; border: 1px solid var(--border);
+    background: var(--input-bg); color: var(--text); font-family: Consolas, ui-monospace, monospace;
+    font-size: 12px; line-height: 1.5; overflow: auto; white-space: pre; max-height: 320px;
+  }
+  details.запасной { margin-top: 8px; }
+  details.запасной summary { cursor: pointer; color: var(--accent2); font-weight: 600; font-size: 13px; margin-bottom: 8px; }
+  .модалка-обёртка { position: fixed; inset: 0; background: rgba(10,8,16,.55); display: none; align-items: center; justify-content: center; padding: 20px; z-index: 50; }
+  .модалка-обёртка.показана { display: flex; }
+  .модалка { max-width: 520px; width: 100%; background: var(--panel); border: 1px solid var(--border); border-radius: 16px; padding: 18px; box-shadow: var(--shadow); }
+  .модалка h3 { margin: 0 0 10px; }
+  .модалка p { color: var(--muted); line-height: 1.5; font-size: 14px; margin: 0; }
+  @media (max-width: 700px) {
+    .grid2 { grid-template-columns: 1fr; }
+    .topbar { flex-direction: column; }
+  }
+</style>
+</head>
+<body>
+<div class="page">
+  <div class="topbar">
+    <div class="title">
+      <h1>Graph1c / Токены MCP</h1>
+      <p>Токены доступа к MCP endpoint с разграничением по базам. Токен видит только выбранные при создании конфигурации; отзыв действует сразу.</p>
+    </div>
+    <div class="topbar-actions">
+      <div class="theme-switch" aria-label="Переключатель темы">
+        <button type="button" id="theme-light">Светлая</button>
+        <button type="button" id="theme-dark" class="active">Тёмная</button>
+      </div>
+      <a class="link-btn" href="/ops.html">← Операции</a>
+      <button type="button" class="link-btn" id="кнопкаВыхода">Выйти</button>
+    </div>
+  </div>
+
+  <section class="card" aria-labelledby="заголовокФормы">
+    <div class="card-head">
+      <h2 id="заголовокФормы">Новый токен</h2>
+      <span class="muted-note">Набор баз фиксируется при создании токена</span>
+    </div>
+    <form id="формаТокена" autocomplete="off">
+      <div class="grid2">
+        <div>
+          <label for="имяВладельца">Имя владельца</label>
+          <input type="text" id="имяВладельца" placeholder="Например: OpenCode — Иван" maxlength="120" required>
+        </div>
+        <div>
+          <label for="срокДействия">Срок действия (пусто — бессрочно)</label>
+          <input type="date" id="срокДействия">
+        </div>
+      </div>
+      <label>Базы, доступные токену</label>
+      <div class="базы-сетка" id="базыТокена">
+        <span class="muted-note">Загрузка конфигураций…</span>
+      </div>
+      <div class="btn-row">
+        <button type="submit" class="primary" id="кнопкаДобавить">Добавить</button>
+      </div>
+      <div class="status-msg" id="сообщениеФормы" role="status"></div>
+    </form>
+  </section>
+
+  <section class="card" aria-labelledby="заголовокСписка">
+    <div class="card-head">
+      <h2 id="заголовокСписка">Выданные токены</h2>
+      <span class="muted-note" id="счётчикТокенов"></span>
+    </div>
+    <div id="статусСписка" class="status-msg" role="status"></div>
+    <div id="списокТокенов"></div>
+  </section>
+</div>
+
+<div class="модалка-обёртка" id="модалкаОтзыва" aria-hidden="true">
+  <div class="модалка" role="dialog" aria-modal="true" aria-labelledby="заголовокОтзыва">
+    <h3 id="заголовокОтзыва">Отозвать токен?</h3>
+    <p id="текстОтзыва"></p>
+    <div class="error" id="ошибкаОтзыва" role="alert"></div>
+    <div class="btn-row">
+      <button type="button" id="отменитьОтзыв">Отмена</button>
+      <button type="button" id="подтвердитьОтзыв" class="опасно">Отозвать</button>
+    </div>
+  </div>
+</div>
+
+<script>
+"use strict";
+(function () {
+  const state = {
+    configs: [],
+    tokens: [],
+    открытыйID: null,
+    отзывID: null,
+  };
+
+  // Тема — та же настройка, что и на странице операций.
+  const root = document.documentElement;
+  const light = document.getElementById('theme-light');
+  const dark = document.getElementById('theme-dark');
+  function applyTheme(t) {
+    root.setAttribute('data-theme', t);
+    light.classList.toggle('active', t === 'light');
+    dark.classList.toggle('active', t === 'dark');
+    try { localStorage.setItem('graph1c.ops.theme', t); } catch (e) {}
+  }
+  light.addEventListener('click', () => applyTheme('light'));
+  dark.addEventListener('click', () => applyTheme('dark'));
+  try {
+    const saved = localStorage.getItem('graph1c.ops.theme');
+    if (saved === 'light' || saved === 'dark') applyTheme(saved);
+  } catch (e) {}
+
+  async function api(url, options) {
+    const ответ = await fetch(url, options);
+    if (ответ.status === 401) {
+      const next = location.pathname + location.search;
+      location.href = '/login?next=' + encodeURIComponent(next);
+      throw new Error('Нужен вход в панель');
+    }
+    let данные = null;
+    try { данные = await ответ.json(); } catch (e) {}
+    if (!ответ.ok || (данные && данные.error)) {
+      throw new Error((данные && данные.error) || ('HTTP ' + ответ.status));
+    }
+    return данные;
+  }
+
+  const сообщениеФормы = document.getElementById('сообщениеФормы');
+  function сообщитьФорму(text, kind) {
+    сообщениеФормы.textContent = text || '';
+    сообщениеФормы.className = 'status-msg' + (kind ? ' ' + kind : '');
+  }
+  const статусСписка = document.getElementById('статусСписка');
+  function сообщитьСписок(text, kind) {
+    статусСписка.textContent = text || '';
+    статусСписка.className = 'status-msg' + (kind ? ' ' + kind : '');
+  }
+
+  function эл(тег, className, text) {
+    const узел = document.createElement(тег);
+    if (className) узел.className = className;
+    if (text !== undefined && text !== null) узел.textContent = text;
+    return узел;
+  }
+
+  // --- даты ---
+  function датаДляИнпута(iso) {
+    if (!iso) return '';
+    const d = new Date(iso);
+    if (isNaN(d.getTime())) return '';
+    const p = n => String(n).padStart(2, '0');
+    return d.getFullYear() + '-' + p(d.getMonth() + 1) + '-' + p(d.getDate());
+  }
+  function датаВКонецДня(value) {
+    if (!value) return '';
+    const d = new Date(value + 'T23:59:59');
+    if (isNaN(d.getTime())) return '';
+    return d.toISOString();
+  }
+  function описатьСрок(iso) {
+    if (!iso) return 'бессрочно';
+    const d = new Date(iso);
+    if (isNaN(d.getTime())) return iso;
+    const текст = 'до ' + d.toLocaleDateString('ru-RU');
+    return d.getTime() <= Date.now() ? текст + ' (истёк)' : текст;
+  }
+  function истёк(iso) {
+    if (!iso) return false;
+    const d = new Date(iso);
+    return !isNaN(d.getTime()) && d.getTime() <= Date.now();
+  }
+
+  // --- JSON для харнеса ---
+  function адресMCP() {
+    return location.origin + '/mcp';
+  }
+  function jsonRemote(t) {
+    return JSON.stringify({
+      mcp: {
+        servers: {
+          graph1c: {
+            type: 'remote',
+            url: адресMCP(),
+            headers: {
+              Authorization: 'Bearer ' + t.token,
+            },
+          },
+        },
+      },
+    }, null, 2);
+  }
+  function jsonStdio(t) {
+    const command = ['graph1c-mcp-stdio.exe', '-url', адресMCP(), '-token', t.token];
+    if (location.protocol === 'https:') command.push('-insecure');
+    return JSON.stringify({
+      mcp: {
+        servers: {
+          graph1c: {
+            type: 'local',
+            command: command,
+          },
+        },
+      },
+    }, null, 2);
+  }
+
+  async function копировать(текст, кнопка) {
+    try {
+      if (navigator.clipboard && window.isSecureContext) {
+        await navigator.clipboard.writeText(текст);
+      } else {
+        const область = document.createElement('textarea');
+        область.value = текст;
+        область.style.position = 'fixed';
+        область.style.opacity = '0';
+        document.body.appendChild(область);
+        область.select();
+        document.execCommand('copy');
+        область.remove();
+      }
+      const было = кнопка.textContent;
+      кнопка.textContent = 'Скопировано';
+      setTimeout(() => { кнопка.textContent = было; }, 1500);
+    } catch (e) {
+      кнопка.textContent = 'Не удалось скопировать';
+      setTimeout(() => { кнопка.textContent = 'Копировать'; }, 1500);
+    }
+  }
+
+  // --- конфигурации для чекбоксов ---
+  async function загрузитьКонфигурации() {
+    const контейнер = document.getElementById('базыТокена');
+    try {
+      const данные = await api('/api/configs');
+      state.configs = (данные && данные.configs) || [];
+    } catch (e) {
+      контейнер.textContent = '';
+      контейнер.appendChild(эл('span', 'muted-note', 'Не удалось загрузить конфигурации: ' + e.message));
+      return;
+    }
+    контейнер.textContent = '';
+    if (!state.configs.length) {
+      const текст = эл('span', 'muted-note', 'Загруженных конфигураций пока нет. Добавьте их на странице ');
+      const ссылка = эл('a', '', 'операций');
+      ссылка.href = '/ops.html';
+      текст.appendChild(ссылка);
+      контейнер.appendChild(текст);
+      return;
+    }
+    for (const к of state.configs) {
+      const метка = эл('label', 'чекбокс');
+      const флажок = document.createElement('input');
+      флажок.type = 'checkbox';
+      флажок.name = 'база';
+      флажок.value = к.id;
+      const текст = эл('span', '');
+      текст.appendChild(document.createTextNode(к.title || к.id));
+      if (к.default) текст.appendChild(эл('span', 'метка-умолчания', 'по умолчанию'));
+      if (к.title && к.title !== к.id) {
+        текст.appendChild(эл('span', 'id', к.id));
+      }
+      метка.appendChild(флажок);
+      метка.appendChild(текст);
+      контейнер.appendChild(метка);
+    }
+  }
+
+  // --- форма создания ---
+  const форма = document.getElementById('формаТокена');
+  const кнопкаДобавить = document.getElementById('кнопкаДобавить');
+  форма.addEventListener('submit', async (event) => {
+    event.preventDefault();
+    сообщитьФорму('');
+    const имя = document.getElementById('имяВладельца').value.trim();
+    const срок = document.getElementById('срокДействия').value;
+    const configs = Array.from(document.querySelectorAll('#базыТокена input[name="база"]:checked')).map(x => x.value);
+    if (!имя) {
+      сообщитьФорму('Укажите имя владельца.', 'bad');
+      return;
+    }
+    if (!configs.length) {
+      сообщитьФорму('Выберите хотя бы одну базу.', 'bad');
+      return;
+    }
+    кнопкаДобавить.disabled = true;
+    кнопкаДобавить.textContent = 'Добавление…';
+    try {
+      const данные = await api('/api/tokens', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ name: имя, configs: configs, expires_at: датаВКонецДня(срок) }),
+      });
+      if (данные && данные.token) state.открытыйID = данные.token.id;
+      сообщитьФорму('Токен для «' + имя + '» создан. JSON для харнеса — в раскрытой строке ниже.', 'ok');
+      форма.reset();
+      await загрузитьТокены();
+    } catch (e) {
+      сообщитьФорму(e.message, 'bad');
+    } finally {
+      кнопкаДобавить.disabled = false;
+      кнопкаДобавить.textContent = 'Добавить';
+    }
+  });
+
+  // --- список токенов ---
+  async function загрузитьТокены() {
+    let данные;
+    try {
+      данные = await api('/api/tokens');
+    } catch (e) {
+      сообщитьСписок(e.message, 'bad');
+      return;
+    }
+    state.tokens = (данные && данные.tokens) || [];
+    if (state.открытыйID && !state.tokens.some(t => t.id === state.открытыйID)) {
+      state.открытыйID = null;
+    }
+    отрисоватьТокены();
+  }
+
+  function отрисоватьТокены() {
+    const контейнер = document.getElementById('списокТокенов');
+    const счётчик = document.getElementById('счётчикТокенов');
+    контейнер.textContent = '';
+    const активных = state.tokens.filter(t => !t.revoked).length;
+    счётчик.textContent = state.tokens.length ? ('всего: ' + state.tokens.length + ', действующих: ' + активных) : '';
+    if (!state.tokens.length) {
+      контейнер.appendChild(эл('div', 'пусто', 'Токенов пока нет. Создайте первый в форме выше.'));
+      return;
+    }
+    // новые сверху
+    const отсортированные = state.tokens.slice().sort((a, b) => String(b.created_at || '').localeCompare(String(a.created_at || '')));
+    for (const т of отсортированные) {
+      контейнер.appendChild(создатьКарточкуТокена(т));
+    }
+  }
+
+  function создатьКарточкуТокена(т) {
+    const раскрыт = state.открытыйID === т.id;
+    const просрочен = истёк(т.expires_at);
+    const неактивен = т.revoked || просрочен;
+    const карточка = эл('div', 'токен' + (раскрыт ? ' раскрыт' : '') + (т.revoked ? ' отозван' : ''));
+
+    const шапка = эл('button', 'токен-шапка');
+    шапка.type = 'button';
+    шапка.setAttribute('aria-expanded', раскрыт ? 'true' : 'false');
+    const главное = эл('span', 'главное');
+    главное.appendChild(эл('span', 'имя', т.name));
+    главное.appendChild(эл('span', 'срок', описатьСрок(т.expires_at)));
+    const правый = эл('span', 'правый');
+    if (т.revoked) правый.appendChild(эл('span', 'бейдж отозван', 'отозван'));
+    else if (просрочен) правый.appendChild(эл('span', 'бейдж истёк', 'истёк'));
+    правый.appendChild(эл('span', 'шеврон', '▾'));
+    шапка.appendChild(главное);
+    шапка.appendChild(правый);
+
+    const тело = эл('div', 'аккордеон');
+    тело.hidden = !раскрыт;
+
+    шапка.addEventListener('click', () => {
+      const откроем = тело.hidden;
+      // Аккордеон: раскрыта не более одной строки.
+      document.querySelectorAll('.аккордеон').forEach(x => { x.hidden = true; });
+      document.querySelectorAll('.токен').forEach(x => { x.classList.remove('раскрыт'); });
+      document.querySelectorAll('.токен-шапка').forEach(x => { x.setAttribute('aria-expanded', 'false'); });
+      if (откроем) {
+        тело.hidden = false;
+        карточка.classList.add('раскрыт');
+        шапка.setAttribute('aria-expanded', 'true');
+        state.открытыйID = т.id;
+      } else {
+        state.открытыйID = null;
+      }
+    });
+
+    // Блок 1: срок действия
+    const блокСрока = эл('div', 'блок');
+    блокСрока.appendChild(эл('h3', '', 'Срок действия'));
+    const строка = эл('div', 'срок-строка');
+    const полеОбёртка = эл('div', '');
+    const подписьСрока = эл('label', '', 'Действует до (пусто — бессрочно)');
+    const подписьID = 'срок-' + т.id;
+    подписьСрока.setAttribute('for', подписьID);
+    const полеСрока = document.createElement('input');
+    полеСрока.type = 'date';
+    полеСрока.id = подписьID;
+    полеСрока.value = датаДляИнпута(т.expires_at);
+    полеСрока.disabled = т.revoked;
+    полеОбёртка.appendChild(подписьСрока);
+    полеОбёртка.appendChild(полеСрока);
+    const кнопкаСрока = эл('button', '', 'Сохранить срок');
+    кнопкаСрока.type = 'button';
+    кнопкаСрока.disabled = т.revoked;
+    кнопкаСрока.addEventListener('click', async () => {
+      кнопкаСрока.disabled = true;
+      try {
+        await api('/api/tokens/' + encodeURIComponent(т.id) + '/expiry', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ expires_at: датаВКонецДня(полеСрока.value) }),
+        });
+        state.открытыйID = т.id;
+        сообщитьСписок('Срок действия токена «' + т.name + '» обновлён.', 'ok');
+        await загрузитьТокены();
+      } catch (e) {
+        сообщитьСписок(e.message, 'bad');
+        кнопкаСрока.disabled = false;
+      }
+    });
+    строка.appendChild(полеОбёртка);
+    строка.appendChild(кнопкаСрока);
+    блокСрока.appendChild(строка);
+    if (т.revoked) {
+      блокСрока.appendChild(эл('p', '', 'Токен отозван: срок действия больше не имеет значения.'));
+    }
+    тело.appendChild(блокСрока);
+
+    // Блок 2: отзыв
+    const блокОтзыва = эл('div', 'блок');
+    блокОтзыва.appendChild(эл('h3', '', 'Отзыв'));
+    if (т.revoked) {
+      блокОтзыва.appendChild(эл('p', '', 'Токен отозван и больше не принимается. Восстановить его нельзя — создайте новый.'));
+    } else {
+      блокОтзыва.appendChild(эл('p', '', 'Отзыв действует сразу: агенты с этим токеном потеряют доступ к MCP. Действие необратимо.'));
+      const кнопкаОтзыва = эл('button', 'опасно', 'Отозвать токен');
+      кнопкаОтзыва.type = 'button';
+      кнопкаОтзыва.style.marginTop = '10px';
+      кнопкаОтзыва.addEventListener('click', () => открытьМодалкуОтзыва(т));
+      блокОтзыва.appendChild(кнопкаОтзыва);
+    }
+    тело.appendChild(блокОтзыва);
+
+    // Блок 3: JSON для харнеса
+    const блокJSON = эл('div', 'блок');
+    const шапкаJSON = эл('div', 'json-head');
+    шапкаJSON.appendChild(эл('h3', '', 'JSON для харнеса — remote HTTP (основной)'));
+    const кнопкаКопии = эл('button', '', 'Копировать JSON');
+    кнопкаКопии.type = 'button';
+    шапкаJSON.appendChild(кнопкаКопии);
+    блокJSON.appendChild(шапкаJSON);
+    const текстRemote = jsonRemote(т);
+    const preRemote = эл('pre', 'json', текстRemote);
+    блокJSON.appendChild(preRemote);
+    кнопкаКопии.addEventListener('click', () => копировать(текстRemote, кнопкаКопии));
+    блокJSON.appendChild(эл('p', '', 'Адрес MCP: ' + адресMCP() + '. Для HTTPS с самоподписанным сертификатом разрешите сертификат в харнесе или используйте локальный stdio ниже.'));
+    if (т.token) {
+      const детали = эл('details', 'запасной');
+      детали.appendChild(эл('summary', '', 'Запасной вариант: локальный stdio (graph1c-mcp-stdio.exe)'));
+      const текстStdio = jsonStdio(т);
+      детали.appendChild(эл('pre', 'json', текстStdio));
+      const кнопкаStdio = эл('button', '', 'Копировать JSON stdio');
+      кнопкаStdio.type = 'button';
+      кнопкаStdio.addEventListener('click', () => копировать(текстStdio, кнопкаStdio));
+      детали.appendChild(кнопкаStdio);
+      блокJSON.appendChild(детали);
+    }
+    блокJSON.appendChild(эл('p', '', 'Создан: ' + (т.created_at ? new Date(т.created_at).toLocaleString('ru-RU') : '—') +
+      '. Разрешённые базы: ' + ((т.configs && т.configs.length) ? т.configs.join(', ') : '—') + '.'));
+    тело.appendChild(блокJSON);
+
+    карточка.appendChild(шапка);
+    карточка.appendChild(тело);
+    return карточка;
+  }
+
+  // --- модалка отзыва ---
+  const модалка = document.getElementById('модалкаОтзыва');
+  const текстОтзыва = document.getElementById('текстОтзыва');
+  const ошибкаОтзыва = document.getElementById('ошибкаОтзыва');
+  const кнопкаПодтвердить = document.getElementById('подтвердитьОтзыв');
+
+  function открытьМодалкуОтзыва(т) {
+    state.отзывID = т.id;
+    текстОтзыва.textContent = 'Отозвать токен «' + т.name + '»? Агенты с этим токеном сразу потеряют доступ к MCP. Отменить отзыв будет нельзя.';
+    ошибкаОтзыва.textContent = '';
+    кнопкаПодтвердить.disabled = false;
+    кнопкаПодтвердить.textContent = 'Отозвать';
+    модалка.classList.add('показана');
+    модалка.setAttribute('aria-hidden', 'false');
+    кнопкаПодтвердить.focus();
+  }
+  function закрытьМодалкуОтзыва() {
+    state.отзывID = null;
+    модалка.classList.remove('показана');
+    модалка.setAttribute('aria-hidden', 'true');
+  }
+  document.getElementById('отменитьОтзыв').addEventListener('click', закрытьМодалкуОтзыва);
+  модалка.addEventListener('click', (event) => {
+    if (event.target === модалка) закрытьМодалкуОтзыва();
+  });
+  document.addEventListener('keydown', (event) => {
+    if (event.key === 'Escape' && модалка.classList.contains('показана')) закрытьМодалкуОтзыва();
+  });
+  кнопкаПодтвердить.addEventListener('click', async () => {
+    const id = state.отзывID;
+    if (!id) return;
+    ошибкаОтзыва.textContent = '';
+    кнопкаПодтвердить.disabled = true;
+    кнопкаПодтвердить.textContent = 'Отзыв…';
+    try {
+      await api('/api/tokens/' + encodeURIComponent(id) + '/revoke', { method: 'POST' });
+      закрытьМодалкуОтзыва();
+      state.открытыйID = id;
+      сообщитьСписок('Токен отозван.', 'ok');
+      await загрузитьТокены();
+    } catch (e) {
+      ошибкаОтзыва.textContent = e.message;
+      кнопкаПодтвердить.disabled = false;
+      кнопкаПодтвердить.textContent = 'Отозвать';
+    }
+  });
+
+  // --- выход из панели ---
+  document.getElementById('кнопкаВыхода').addEventListener('click', async () => {
+    try { await fetch('/api/logout', { method: 'POST' }); } catch (e) {}
+    location.href = '/login';
+  });
+
+  // --- старт ---
+  (async function () {
+    await загрузитьКонфигурации();
+    await загрузитьТокены();
+  })();
+})();
+</script>
+</body>
+</html>

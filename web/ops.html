@@ -74,6 +74,17 @@
   #списокКонфигураций .задача { font-size:11px; color:var(--accent2); display:block; margin-top:3px; word-break:break-word; }
   #списокКонфигураций .задача.ошибка { color:var(--bad); }
   #статусСборки { color:var(--muted); font-size:12px; line-height:1.45; margin-top:12px; white-space:pre-wrap; word-break:break-word; }
+  .справка-блок { margin-top:14px; padding-top:12px; border-top:1px dashed var(--border); }
+  .справка-блок h3 { margin:0; font-size:14px; }
+  .счётчики-справки { display:grid; grid-template-columns:repeat(3, minmax(0,1fr)); gap:6px; margin-top:8px; }
+  .счётчики-справки .dbcard { padding:6px 8px; }
+  .счётчики-справки .dbcard .k { font-size:9px; }
+  .счётчики-справки .dbcard .v { font-size:16px; margin-top:2px; }
+  .журнал-справки { margin:8px 0 0; padding:8px; border:1px solid var(--border); background:var(--input-bg); border-radius:8px; font-size:11px; color:var(--muted); max-height:140px; overflow:auto; white-space:pre-wrap; word-break:break-word; }
+  .журнал-справки:empty::before { content: "Журнал справки пуст"; color: var(--muted); }
+  .версия-метка { font-size:12px; color:var(--muted); white-space:nowrap; }
+  .архив-блок { margin-top:12px; padding-top:10px; border-top:1px dashed var(--border); }
+  #архивКонфигурации, #новыйАрхив { padding:8px; }
   #формаКонфигурации { border:1px solid var(--border); background:var(--panel2); border-radius:12px; padding:12px; margin-bottom:12px; }
   #формаКонфигурации[hidden] { display:none; }
   #формаКонфигурации h3 { margin:0 0 4px; font-size:15px; }
@@ -89,7 +100,7 @@
   .theme-switch button { border:0; background:transparent; color:var(--muted); padding:8px 14px; border-radius:999px; cursor:pointer; font-weight:600; }
   .theme-switch button.active { background:linear-gradient(135deg, var(--accent), var(--accent2)); color:#1a1026; }
   :root[data-theme="light"] .theme-switch button.active { color:white; }
-  .link-btn { display:inline-flex; align-items:center; padding:10px 14px; border-radius:10px; border:1px solid var(--border); background:var(--panel); color:var(--text); text-decoration:none; }
+  .link-btn { display:inline-flex; align-items:center; padding:10px 14px; border-radius:10px; border:1px solid var(--border); background:var(--panel); color:var(--text); text-decoration:none; cursor:pointer; font-size:14px; font-weight:600; }
 
   .bento { display:grid; gap:var(--gap); }
   .row1 { grid-template-columns: repeat(3, minmax(0, 1fr)); margin-bottom:var(--gap); }
@@ -234,8 +245,11 @@
         <button type="button" id="theme-light">Светлая</button>
         <button type="button" id="theme-dark" class="active">Тёмная</button>
       </div>
+      <a class="link-btn" href="/tokens.html">Токены MCP</a>
       <a class="link-btn" href="/roles.html">Карта ролей</a>
       <a class="link-btn" href="/flat_dom.html">К карте</a>
+      <span id="версияБинаря" class="версия-метка">версия …</span>
+      <button type="button" class="link-btn" id="кнопкаВыхода">Выйти</button>
     </div>
   </div>
 
@@ -353,6 +367,9 @@
         </div>
         <label for="новыйDump">Каталог XML-выгрузки (если пусто — поле ниже)</label>
         <input type="text" id="новыйDump" placeholder="C:\...\Конфигурация" spellcheck="false">
+        <label for="новыйАрхив">Или ZIP-архив XML-выгрузки с компьютера</label>
+        <input type="file" id="новыйАрхив" accept=".zip,application/zip">
+        <div class="hint">Архив загрузится на сервер, распакуется в data\dumps и граф построится из него.</div>
         <div class="btn-row">
           <button type="button" id="отменитьКонфигурацию">Отмена</button>
         </div>
@@ -360,6 +377,17 @@
 
       <label for="выгрузка">Каталог XML-выгрузки конфигурации</label>
       <input type="text" id="выгрузка" placeholder="C:\...\Конфигурация\1С_Конфигурация_..." spellcheck="false">
+
+      <div class="архив-блок" id="блокАрхиваКонфигурации">
+        <label for="архивКонфигурации">ZIP-архив XML-выгрузки для выбранной конфигурации (с компьютера)</label>
+        <input type="file" id="архивКонфигурации" accept=".zip,application/zip">
+        <div class="btn-row">
+          <button type="button" id="обновитьИзАрхива" class="btn" disabled>Обновить из архива</button>
+          <button type="button" id="пересобратьИзАрхива" class="btn" disabled>Пересобрать из архива</button>
+        </div>
+        <div class="hint">«Обновить» — инкрементальный update по архиву; «Пересобрать» — полный снос и ingest. После успеха корпус запросов пересоберётся автоматически.</div>
+        <div id="статусАрхива" class="muted-note"></div>
+      </div>
 
       <label for="платформа">Каталог платформы / .hbk</label>
       <input type="text" id="платформа" placeholder="C:\Program Files (x86)\1cv8\8.3.27.2130\bin" spellcheck="false">
@@ -450,6 +478,22 @@
   </div>
 </div>
 
+<!-- Модалка переименования конфигурации -->
+<div class="модалка-обёртка" id="модалкаПереименования" aria-hidden="true">
+  <div class="модалка" role="dialog" aria-modal="true" aria-labelledby="заголовокМодалкиПереименования">
+    <div class="card-head">
+      <h3 id="заголовокМодалкиПереименования">Переименовать конфигурацию</h3>
+      <button type="button" id="отменитьПереименование">Отмена</button>
+    </div>
+    <label for="новоеИмяКонфигурации">Новое название конфигурации</label>
+    <input type="text" id="новоеИмяКонфигурации" placeholder="Например: УТ 10.3" spellcheck="false" autocomplete="off">
+    <div id="ошибкаПереименования" class="error"></div>
+    <div class="btn-row">
+      <button type="button" id="подтвердитьПереименование" class="primary">Сохранить</button>
+    </div>
+  </div>
+</div>
+
 <aside id="конфигурации" aria-label="Конфигурации 1С">
   <div class="card-head">
     <h2>Конфигурации 1С</h2>
@@ -458,6 +502,29 @@
   <button type="button" id="добавитьКонфигурацию" class="primary">+ Добавить новую конфигурацию</button>
   <ul id="списокКонфигураций"></ul>
   <div id="статусСборки" class="muted-note"></div>
+  <div class="btn-row">
+    <button type="button" id="переименоватьБазу" class="btn" disabled>Переименовать выбранную</button>
+  </div>
+
+  <div class="справка-блок" id="справкаБлок" aria-label="Справка и синтаксический помощник">
+    <div class="card-head" style="margin-bottom:4px">
+      <h3>Справка и синтаксический помощник</h3>
+      <span class="muted-note" id="версияСправки"></span>
+    </div>
+    <div class="muted-note" id="служебнаяБаза"></div>
+    <div class="счётчики-справки" id="счётчикиСправки">
+      <div class="dbcard"><div class="k">help_doc</div><div class="v">—</div></div>
+      <div class="dbcard"><div class="k">cfg_alias</div><div class="v">—</div></div>
+      <div class="dbcard"><div class="k">cfg_query_doc</div><div class="v">—</div></div>
+    </div>
+    <div class="muted-note" id="датаСправки" style="margin-top:8px"></div>
+    <div class="btn-row">
+      <button type="button" id="кнопкаHelpBuild" class="btn" title="Собрать справку платформы из архивов .hbk в служебную БД graph1c/graph1c">Собрать справку платформы</button>
+      <button type="button" id="кнопкаGuideLoad" class="btn" title="Загрузить справочник главы «Работа с запросами» (файл, папка или архив) в graph1c/graph1c">Загрузить справочник запросов</button>
+    </div>
+    <pre id="журналСправки" class="журнал-справки"></pre>
+  </div>
+
   <div class="btn-row">
     <a class="link-btn" href="/roles.html">К карте ролей</a>
     <a class="link-btn" href="/flat_dom.html">К карте графа</a>
@@ -494,6 +561,11 @@
     const saved = localStorage.getItem('graph1c.ops.theme');
     if (saved === 'light' || saved === 'dark') applyTheme(saved);
   } catch(e) {}
+  const кнопкаВыхода = document.getElementById('кнопкаВыхода');
+  if (кнопкаВыхода) кнопкаВыхода.addEventListener('click', async () => {
+    try { await fetch('/api/logout', { method: 'POST' }); } catch (e) {}
+    window.location.href = '/login';
+  });
 })();
 </script>
 
@@ -589,6 +661,16 @@ function рисоватьСостояние(данные) {
   схемаМелко.textContent = детали.join("\n");
 
   const задача = данные.runningTask;
+  const версия = данные.version || "dev";
+  const версияБинаря = document.getElementById("версияБинаря");
+  if (версияБинаря) версияБинаря.textContent = "версия " + версия;
+  const версияСправки = document.getElementById("версияСправки");
+  if (версияСправки) версияСправки.textContent = "бинарь " + версия;
+  рисоватьСправку(данные.help || {}, данные.service || {});
+  const кнопкаHelp = document.getElementById("кнопкаHelpBuild");
+  const кнопкаGuide = document.getElementById("кнопкаGuideLoad");
+  if (кнопкаHelp) кнопкаHelp.disabled = Boolean(данные.busy);
+  if (кнопкаGuide) кнопкаGuide.disabled = Boolean(данные.busy);
   if (данные.busy && задача) {
     операция.innerHTML = бейдж("warn", "выполняется");
     операцияМелко.textContent = (задача.op || "") + " (id: " + (задача.id || "") + ")" + (задача.started ? "\nначало: " + задача.started : "");
@@ -603,6 +685,53 @@ function рисоватьСостояние(данные) {
     операция.innerHTML = бейдж("muted", "нет активной операции");
     операцияМелко.textContent = "";
   }
+}
+
+function рисоватьСправку(справка, сервис) {
+  const блок = document.getElementById("счётчикиСправки");
+  if (!блок) return;
+  const counts = справка.counts || {};
+  const таблицы = ["help_doc", "cfg_alias", "cfg_query_doc"];
+  блок.innerHTML = таблицы.map(имя => {
+    const значение = counts[имя];
+    return '<div class="dbcard"><div class="k">' + имя + '</div><div class="v">' +
+      (значение === undefined ? '—' : escapeHtml(String(значение))) + '</div></div>';
+  }).join('');
+  const база = document.getElementById("служебнаяБаза");
+  if (база) база.textContent = "служебная БД: " + [сервис.ns, сервис.db].filter(Boolean).join(" / ");
+  const meta = справка.meta || {};
+  const части = [];
+  if (meta.help_loaded_at) {
+    части.push("справка: " + meta.help_loaded_at + (meta.help_version ? " (версия " + meta.help_version + ")" : ""));
+  } else {
+    части.push("справка ещё не загружалась");
+  }
+  if (meta.guide_loaded_at) {
+    части.push("справочник: " + meta.guide_loaded_at + (meta.guide_version ? " (версия " + meta.guide_version + ")" : ""));
+  } else {
+    части.push("справочник ещё не загружался");
+  }
+  const proc = справка.process || {};
+  if (proc.loading) части.push("автозагрузка: " + (proc.stage || "идёт"));
+  if (proc.warnings && proc.warnings.length) {
+    for (const warning of proc.warnings) части.push(warning);
+  }
+  if (справка.error) части.push("ошибка: " + справка.error);
+  const дата = document.getElementById("датаСправки");
+  if (дата) {
+    дата.style.whiteSpace = "pre-line";
+    дата.textContent = части.join("\n");
+  }
+}
+
+function обновитьЖурналСправки(задача, строки) {
+  const блок = document.getElementById("журналСправки");
+  if (!блок) return;
+  const имя = (задача && задача.op) || "";
+  if (имя !== "help-build" && имя !== "guide-load") return;
+  const lines = (строки && строки.length ? строки : (задача && задача.log) || []).slice(-12);
+  блок.textContent = lines.join("\n");
+  блок.scrollTop = блок.scrollHeight;
 }
 
 // нарисовать строит карточки операций.
@@ -763,7 +892,11 @@ function поляФормы() {
 }
 
 function телоЗапросаОперации(имя) {
-  return Object.assign({op: имя}, поляФормы());
+  const источник = document.getElementById("источникГлавы8");
+  return Object.assign({
+    op: имя,
+    guideSource: (источник && источник.value.trim()) || последнийИсточникГлавы8 || "",
+  }, поляФормы());
 }
 
 async function запустить(имя, кнопка) {
@@ -902,6 +1035,7 @@ async function опросить() {
   try {
     const данные = await запрос("/api/ops/log?id=" + encodeURIComponent(текущая));
       if (данные) renderProgress(данные);
+      if (данные) обновитьЖурналСправки(данные, данные.log);
       if (данные && !данные.running) { загрузитьИсторию(); загрузитьСтатистикуБД(); }
     if (данные.error && !данные.log) {
       сказать(данные.error, "плохо");
@@ -1056,20 +1190,38 @@ function renderProgress(task) {
   if (!title) return;
   if (!task) { title.textContent='Нет активной операции.'; meta.textContent=''; counters.textContent=''; phases.innerHTML=''; bar.classList.remove('indeterminate'); fill.style.width='0%'; const s=document.getElementById('progress-status'); if (s) s.textContent=''; return; }
   const p = task.progress || {};
-  const pct = Math.max(0, Math.min(100, p.overallPercent || 0));
-  const indet = !!(p.indeterminate || (!p.total && p.phase==='dump'));
+  const завершено = !task.running;
+  const успех = завершено && (task.code === 0 || task.code === undefined);
+  const pct = завершено ? (успех ? 100 : Math.max(0, Math.min(100, p.overallPercent || 0))) : Math.max(0, Math.min(100, p.overallPercent || 0));
+  const indet = !завершено && !!(p.indeterminate || (!p.total && p.phase==='dump'));
   bar.classList.toggle('indeterminate', !!indet);
   fill.style.width = indet ? '35%' : (pct.toFixed(1)+'%');
-  title.textContent = (task.op || 'операция') + ' — ' + (p.phaseLabel || p.phase || (task.running ? 'выполняется' : 'завершено'));
-  const eta = (p.etaSeconds!=null) ? (' ETA ~'+p.etaSeconds+'с') : '';
-  meta.textContent = 'Прошло: '+(p.elapsedSeconds||0)+'с'+eta+' | '+(indet ? 'процент недоступен (длительная фаза)' : ('общий прогресс: '+pct.toFixed(1)+'%')) + (p.message?(' | '+p.message):'');
+  const подписьФазы = завершено
+    ? (успех ? 'завершено успешно' : 'завершено с ошибкой')
+    : (p.phaseLabel || p.phase || 'выполняется');
+  title.textContent = (task.op || 'операция') + ' — ' + подписьФазы;
+  if (завершено) {
+    const время = task.finished ? (' в ' + task.finished) : '';
+    let итог = успех ? 'Готово' : ('Ошибка: ' + (task.error || ('код ' + task.code)));
+    if (успех && p.message && p.message !== 'Готово' && p.message !== 'готово') итог += ' — ' + p.message;
+    meta.textContent = 'Прошло: ' + (p.elapsedSeconds || 0) + 'с' + время + ' | ' + итог;
+  } else {
+    const eta = (p.etaSeconds!=null) ? (' ETA ~'+p.etaSeconds+'с') : '';
+    meta.textContent = 'Прошло: '+(p.elapsedSeconds||0)+'с'+eta+' | '+(indet ? 'процент недоступен (длительная фаза)' : ('общий прогресс: '+pct.toFixed(1)+'%')) + (p.message?(' | '+p.message):'');
+  }
   const c = p.counters || {};
   const cparts = Object.keys(c).map(k=>k+': '+c[k]);
   counters.textContent = cparts.length ? ('Счётчики: '+cparts.join(', ')) : '';
+  const названияСтатусов = {pending:'ожидает', running:'выполняется', done:'готово', error:'ошибка', skipped:'пропущено'};
   phases.innerHTML = (p.phases||[]).map(ph => {
-    const st = ph.status || 'pending';
+    let st = ph.status || 'pending';
+    let сообщение = ph.message || '';
+    if (завершено && успех && st !== 'error') {
+      st = 'done';
+      if (!сообщение || сообщение === 'Старт операции') сообщение = 'Готово';
+    }
     const pct2 = ph.total>0 ? (' ('+ph.current+'/'+ph.total+', '+(ph.percent||0).toFixed(0)+'%)') : (st==='running'?' (выполняется...)':'');
-    return '<li class="'+st+'">'+escapeHtml(ph.label||ph.code)+' — '+escapeHtml(st)+pct2+(ph.message?': '+escapeHtml(ph.message):'')+'</li>';
+    return '<li class="'+st+'">'+escapeHtml(ph.label||ph.code)+' — '+escapeHtml(названияСтатусов[st]||st)+pct2+(сообщение?': '+escapeHtml(сообщение):'')+'</li>';
   }).join('');
 }
 async function загрузитьИсторию() {
@@ -1087,6 +1239,8 @@ async function загрузитьИсторию() {
 document.getElementById('кнопкаСтатистикаБД')?.addEventListener('click', загрузитьСтатистикуБД);
 document.getElementById('кнопкаОценитьВыгрузку')?.addEventListener('click', оценитьВыгрузку);
 document.getElementById('кнопкаИстория')?.addEventListener('click', загрузитьИсторию);
+document.getElementById('кнопкаHelpBuild')?.addEventListener('click', () => запустить("help-build", document.getElementById('кнопкаHelpBuild')));
+document.getElementById('кнопкаGuideLoad')?.addEventListener('click', () => запустить("guide-load", document.getElementById('кнопкаGuideLoad')));
 
 // -------------------------- конфигурации и сборка -------------------------
 
@@ -1234,6 +1388,12 @@ function обновитьКнопкуУдаления() {
   const задача = к && к.task;
   const занято = задача && (задача.state === "queued" || задача.state === "running");
   кнопка.disabled = !к || Boolean(занято);
+  const кнопкаПереименовать = document.getElementById("переименоватьБазу");
+  if (кнопкаПереименовать) кнопкаПереименовать.disabled = !к;
+  const архивОбновить = document.getElementById("обновитьИзАрхива");
+  const архивПересобрать = document.getElementById("пересобратьИзАрхива");
+  if (архивОбновить) архивОбновить.disabled = !к || Boolean(занято);
+  if (архивПересобрать) архивПересобрать.disabled = !к || Boolean(занято);
   if (!к) {
     подсказка.textContent = "Выберите конфигурацию в сайдбаре, чтобы удалить её базу и пространство имён.";
   } else if (занято) {
@@ -1309,11 +1469,132 @@ function удалитьВыбраннуюКонфигурацию() {
   открытьМодалкуУдаления(к);
 }
 
+let конфигурацияКПереименованию = null;
+
+function открытьМодалкуПереименования() {
+  const к = выбраннаяКонфигурация;
+  if (!к) {
+    сказать("Сначала выберите конфигурацию в сайдбаре.", "плохо");
+    return;
+  }
+  конфигурацияКПереименованию = к;
+  const поле = document.getElementById("новоеИмяКонфигурации");
+  const ошибкаПоля = document.getElementById("ошибкаПереименования");
+  поле.value = к.title || к.id;
+  ошибкаПоля.textContent = "";
+  document.getElementById("модалкаПереименования").classList.add("показана");
+  поле.focus();
+  поле.select();
+}
+
+function закрытьМодалкуПереименования() {
+  конфигурацияКПереименованию = null;
+  document.getElementById("модалкаПереименования").classList.remove("показана");
+}
+
+async function сохранитьПереименование() {
+  const к = конфигурацияКПереименованию;
+  if (!к) return;
+  const поле = document.getElementById("новоеИмяКонфигурации");
+  const ошибкаПоля = document.getElementById("ошибкаПереименования");
+  const название = поле.value.trim();
+  if (!название) {
+    ошибкаПоля.textContent = "Укажите название конфигурации.";
+    поле.focus();
+    return;
+  }
+  const кнопка = document.getElementById("подтвердитьПереименование");
+  кнопка.disabled = true;
+  try {
+    const ответ = await запрос("/api/configs/" + encodeURIComponent(к.id) + "/rename", {
+      method: "POST",
+      headers: {"Content-Type": "application/json"},
+      body: JSON.stringify({title: название}),
+    });
+    закрытьМодалкуПереименования();
+    сказать("конфигурация переименована: " + название, "хорошо");
+    await загрузитьСписокКонфигураций();
+    if (ответ && ответ.config) {
+      выбраннаяКонфигурация = данныеКонфигураций
+        ? (данныеКонфигураций.configs.find(x => x.id === к.id) || выбраннаяКонфигурация)
+        : выбраннаяКонфигурация;
+    }
+    обновитьКнопкуУдаления();
+    обновитьСписок();
+  } catch (ошибка) {
+    ошибкаПоля.textContent = ошибка.message || String(ошибка);
+  } finally {
+    кнопка.disabled = false;
+  }
+}
+
+async function запросФормы(адрес, форма) {
+  const ответ = await fetch(адрес, {method: "POST", body: форма});
+  const текст = await ответ.text().catch(() => "");
+  let данные = {};
+  try { данные = текст ? JSON.parse(текст) : {}; } catch (e) { данные = {}; }
+  if (!ответ.ok || данные.ok === false) {
+    throw new Error(данные.error || текст.slice(0, 300) || ответ.statusText);
+  }
+  return данные;
+}
+
+async function обновитьИзАрхива(режим) {
+  const к = выбраннаяКонфигурация;
+  if (!к) {
+    сказать("Сначала выберите конфигурацию в сайдбаре.", "плохо");
+    return;
+  }
+  const поле = document.getElementById("архивКонфигурации");
+  const файл = поле && поле.files ? поле.files[0] : null;
+  if (!файл) {
+    сказать("Выберите ZIP-архив XML-выгрузки.", "плохо");
+    поле?.focus();
+    return;
+  }
+  const статусАрхива = document.getElementById("статусАрхива");
+  const кнопкаОбновить = document.getElementById("обновитьИзАрхива");
+  const кнопкаПересобрать = document.getElementById("пересобратьИзАрхива");
+  кнопкаОбновить.disabled = true;
+  кнопкаПересобрать.disabled = true;
+  if (статусАрхива) {
+    статусАрхива.className = "muted-note";
+    статусАрхива.textContent = "Загружаю архив на сервер и распаковываю...";
+  }
+  const форма = new FormData();
+  форма.append("archive", файл, файл.name);
+  const адрес = "/api/configs/" + encodeURIComponent(к.id) +
+    (режим === "rebuild" ? "/rebuild-archive" : "/update-archive");
+  try {
+    const ответ = await запросФормы(адрес, форма);
+    поле.value = "";
+    if (статусАрхива) {
+      статусАрхива.className = "muted-note";
+      статусАрхива.textContent = "Задача " + (ответ.task?.id || "") + " поставлена. Слежу за выполнением...";
+    }
+    if (ответ.task && ответ.task.id) следитьЗаСборкой(ответ.task.id);
+    загрузитьСписокКонфигураций();
+    сказать("архив загружен, задача поставлена: " + (режим === "rebuild" ? "пересборка" : "обновление"), "хорошо");
+  } catch (ошибка) {
+    if (статусАрхива) {
+      статусАрхива.className = "errmsg";
+      статусАрхива.textContent = "Ошибка: " + (ошибка.message || ошибка);
+    }
+    сказать(ошибка.message || String(ошибка), "плохо");
+  } finally {
+    кнопкаОбновить.disabled = false;
+    кнопкаПересобрать.disabled = false;
+    обновитьКнопкуУдаления();
+  }
+}
+
 async function выбратьКонфигурацию(к) {
   try {
     await запрос("/api/configs/" + encodeURIComponent(к.id) + "/select", {method: "POST"});
     выбраннаяКонфигурация = к;
     активнаяКонфигурация = к.id;
+    const полеВыгрузки = document.getElementById("выгрузка");
+    if (полеВыгрузки && к.dump) полеВыгрузки.value = к.dump;
     обновитьКнопкуУдаления();
     режимНовой = false;
     скрытьФормуНовой();
@@ -1343,6 +1624,8 @@ function показатьФормуНовой() {
     const поле = document.getElementById(id);
     if (поле) поле.value = "";
   });
+  const полеАрхива = document.getElementById("новыйАрхив");
+  if (полеАрхива) полеАрхива.value = "";
   ["обе", "сила"].forEach(id => {
     const флаг = document.getElementById(id);
     if (флаг) флаг.checked = false;
@@ -1434,6 +1717,37 @@ async function построитьГраф() {
   }
 
   const поля = поляФормы();
+  const файлАрхива = формаОткрыта ? (document.getElementById("новыйАрхив")?.files?.[0] || null) : null;
+  if (файлАрхива) {
+    кнопка.disabled = true;
+    статусНастроек.className = "muted-note";
+    статусНастроек.textContent = "загружаю архив и ставлю сборку...";
+    try {
+      const форма = new FormData();
+      форма.append("id", id);
+      форма.append("title", название);
+      форма.append("ns", ns);
+      форма.append("archive", файлАрхива, файлАрхива.name);
+      const ответ = await запросФормы("/api/configs/archive", форма);
+      скрытьФормуНовой();
+      активнаяКонфигурация = id;
+      try {
+        await запрос("/api/configs/" + encodeURIComponent(id) + "/select", {method: "POST"});
+      } catch (ошибкаВыбора) { /* сборка уже поставлена — выбор не критичен */ }
+      document.getElementById("статусСборки").textContent =
+        "Задача " + (ответ.task && ответ.task.id ? ответ.task.id : "") + " поставлена. Слежу за сборкой...";
+      if (ответ.task && ответ.task.id) следитьЗаСборкой(ответ.task.id);
+      загрузитьСписокКонфигураций();
+      сказать("архив распакован, граф ставится в очередь: " + название, "хорошо");
+    } catch (ошибка) {
+      статусНастроек.className = "errmsg";
+      статусНастроек.textContent = "Ошибка: " + (ошибка.message || ошибка);
+      сказать(ошибка.message || String(ошибка), "плохо");
+    } finally {
+      кнопка.disabled = false;
+    }
+    return;
+  }
   const тело = Object.assign({}, поля, {id, title: название, dump, ns});
   кнопка.disabled = true;
   статусНастроек.className = "muted-note";
@@ -1507,6 +1821,17 @@ document.getElementById("отменитьКонфигурацию").addEventList
 document.getElementById("сохранить").addEventListener("click", сохранитьНастройки);
 document.getElementById("построитьГраф").addEventListener("click", построитьГраф);
 document.getElementById("удалитьБазу").addEventListener("click", удалитьВыбраннуюКонфигурацию);
+document.getElementById("переименоватьБазу").addEventListener("click", открытьМодалкуПереименования);
+document.getElementById("отменитьПереименование").addEventListener("click", закрытьМодалкуПереименования);
+document.getElementById("подтвердитьПереименование").addEventListener("click", сохранитьПереименование);
+document.getElementById("модалкаПереименования").addEventListener("click", (событие) => {
+  if (событие.target.id === "модалкаПереименования") закрытьМодалкуПереименования();
+});
+document.getElementById("новоеИмяКонфигурации").addEventListener("keydown", (событие) => {
+  if (событие.key === "Enter") document.getElementById("подтвердитьПереименование").click();
+});
+document.getElementById("обновитьИзАрхива").addEventListener("click", () => обновитьИзАрхива("update"));
+document.getElementById("пересобратьИзАрхива").addEventListener("click", () => обновитьИзАрхива("rebuild"));
 document.getElementById("поУмолчанию").addEventListener("change", переключитьУмолчание);
 (async function () {
   const данные = await загрузитьСписокКонфигураций();

@@ -1,0 +1,181 @@
+<!DOCTYPE html>
+<html lang="ru" data-theme="dark">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Вход - graph1c</title>
+<style>
+  :root { --radius: 16px; --transition: .18s ease; }
+  :root[data-theme="dark"] {
+    --bg: #1a1026;
+    --bg2: #241b2f;
+    --panel: #262335;
+    --panel2: #2f2942;
+    --border: #4a3a63;
+    --text: #f2e9ff;
+    --muted: #b8a7d1;
+    --accent: #ff7edb;
+    --accent2: #36f9f6;
+    --bad: #fe4450;
+    --input-bg: #1f1a2e;
+    --shadow: 0 18px 50px rgba(0,0,0,.45);
+    --glow: 0 0 0 1px rgba(255,126,219,.15), 0 0 30px rgba(54,249,246,.08);
+  }
+  :root[data-theme="light"] {
+    --bg: #f3f8ff;
+    --bg2: #eaf3ff;
+    --panel: #ffffff;
+    --panel2: #f7fbff;
+    --border: #d6e6f7;
+    --text: #24344a;
+    --muted: #627894;
+    --accent: #4d8fd6;
+    --accent2: #6aa9e9;
+    --bad: #d95f6a;
+    --input-bg: #fbfdff;
+    --shadow: 0 16px 40px rgba(77,122,168,.16);
+    --glow: 0 0 0 1px rgba(106,169,233,.12);
+  }
+  * { box-sizing: border-box; }
+  body {
+    margin: 0; min-height: 100vh; display: flex; align-items: center; justify-content: center;
+    padding: 24px; font-family: Inter, Segoe UI, Arial, sans-serif;
+    background: radial-gradient(circle at top left, color-mix(in srgb, var(--accent) 12%, transparent), transparent 45%),
+                linear-gradient(180deg, var(--bg), var(--bg2));
+    color: var(--text);
+  }
+  .карточка {
+    width: min(100%, 420px); background: var(--panel); border: 1px solid var(--border);
+    border-radius: var(--radius); padding: 26px; box-shadow: var(--shadow), var(--glow);
+  }
+  .шапка { display: flex; justify-content: space-between; align-items: flex-start; gap: 12px; margin-bottom: 18px; }
+  h1 { margin: 0; font-size: 26px; letter-spacing: .01em; }
+  .подзаголовок { margin: 6px 0 0; color: var(--muted); font-size: 13px; line-height: 1.45; }
+  .theme-switch { display: flex; background: var(--panel2); border: 1px solid var(--border); border-radius: 999px; padding: 3px; gap: 3px; flex: none; }
+  .theme-switch button { border: 0; background: transparent; color: var(--muted); padding: 5px 9px; border-radius: 999px; cursor: pointer; font-size: 11px; font-weight: 600; }
+  .theme-switch button.active { background: linear-gradient(135deg, var(--accent), var(--accent2)); color: #1a1026; }
+  :root[data-theme="light"] .theme-switch button.active { color: white; }
+  label { display: block; margin: 12px 0 6px; color: var(--muted); font-size: 13px; }
+  input[type="text"], input[type="password"] {
+    width: 100%; padding: 11px 13px; border-radius: 11px; border: 1px solid var(--border);
+    background: var(--input-bg); color: var(--text); outline: none; font-size: 15px;
+  }
+  input[type="text"]:focus, input[type="password"]:focus { border-color: var(--accent2); box-shadow: 0 0 0 3px color-mix(in srgb, var(--accent2) 16%, transparent); }
+  .поле-пароля { position: relative; }
+  .поле-пароля input { padding-right: 54px; }
+  .показать { position: absolute; right: 6px; top: 50%; transform: translateY(-50%); border: 0; background: transparent; color: var(--muted); cursor: pointer; padding: 6px 8px; font-size: 12px; }
+  .показать:hover { color: var(--text); }
+  button.primary {
+    width: 100%; margin-top: 18px; padding: 12px 16px; border: 0; border-radius: 11px;
+    background: linear-gradient(135deg, var(--accent), var(--accent2)); color: #1a1026;
+    cursor: pointer; font-weight: 700; font-size: 15px;
+  }
+  :root[data-theme="light"] button.primary { color: white; }
+  button.primary:disabled { opacity: .6; cursor: default; }
+  .ошибка { color: var(--bad); font-size: 13px; margin-top: 12px; min-height: 1.2em; line-height: 1.4; }
+  .примечание { color: var(--muted); font-size: 12px; line-height: 1.45; margin-top: 14px; border-top: 1px dashed var(--border); padding-top: 12px; }
+</style>
+</head>
+<body>
+<main class="карточка">
+  <div class="шапка">
+    <div>
+      <h1>Graph1c</h1>
+      <p class="подзаголовок">Вход в панель управления графом 1С</p>
+    </div>
+    <div class="theme-switch" aria-label="Переключатель темы">
+      <button type="button" id="theme-light">Светлая</button>
+      <button type="button" id="theme-dark" class="active">Тёмная</button>
+    </div>
+  </div>
+  <form id="формаВхода" autocomplete="on">
+    <label for="логин">Логин</label>
+    <input type="text" id="логин" name="login" value="admin" autocomplete="username" spellcheck="false" required>
+    <label for="пароль">Пароль</label>
+    <div class="поле-пароля">
+      <input type="password" id="пароль" name="password" autocomplete="current-password" required>
+      <button type="button" class="показать" id="показатьПароль" aria-label="Показать пароль">показать</button>
+    </div>
+    <button type="submit" class="primary" id="кнопкаВхода">Войти</button>
+    <div class="ошибка" id="ошибка" role="alert"></div>
+  </form>
+  <div class="примечание">Сессия запоминается на 30 дней. {{МЕТКА}}</div>
+</main>
+<script>
+"use strict";
+(function () {
+  const root = document.documentElement;
+  const light = document.getElementById('theme-light');
+  const dark = document.getElementById('theme-dark');
+  function applyTheme(t) {
+    root.setAttribute('data-theme', t);
+    light.classList.toggle('active', t === 'light');
+    dark.classList.toggle('active', t === 'dark');
+    try { localStorage.setItem('graph1c.ops.theme', t); } catch (e) {}
+  }
+  light.addEventListener('click', () => applyTheme('light'));
+  dark.addEventListener('click', () => applyTheme('dark'));
+  try {
+    const saved = localStorage.getItem('graph1c.ops.theme');
+    if (saved === 'light' || saved === 'dark') applyTheme(saved);
+  } catch (e) {}
+
+  function адресПослеВхода() {
+    const next = new URLSearchParams(location.search).get('next');
+    if (next && next.startsWith('/') && !next.startsWith('//') && !next.startsWith('/\\')) return next;
+    return '/ops.html';
+  }
+
+  const форма = document.getElementById('формаВхода');
+  const логин = document.getElementById('логин');
+  const пароль = document.getElementById('пароль');
+  const кнопка = document.getElementById('кнопкаВхода');
+  const ошибка = document.getElementById('ошибка');
+  const показать = document.getElementById('показатьПароль');
+
+  показать.addEventListener('click', () => {
+    const открыт = пароль.type === 'text';
+    пароль.type = открыт ? 'password' : 'text';
+    показать.textContent = открыт ? 'показать' : 'скрыть';
+    пароль.focus();
+  });
+
+  форма.addEventListener('submit', async (event) => {
+    event.preventDefault();
+    ошибка.textContent = '';
+    const login = логин.value.trim();
+    const password = пароль.value;
+    if (!login || !password) {
+      ошибка.textContent = 'Укажите логин и пароль.';
+      return;
+    }
+    кнопка.disabled = true;
+    кнопка.textContent = 'Вход…';
+    try {
+      const ответ = await fetch('/api/login', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ login, password }),
+      });
+      let данные = null;
+      try { данные = await ответ.json(); } catch (e) {}
+      if (ответ.ok && данные && данные.ok) {
+        location.href = адресПослеВхода();
+        return;
+      }
+      ошибка.textContent = (данные && данные.error) || ('Не удалось войти (HTTP ' + ответ.status + ')');
+    } catch (e) {
+      ошибка.textContent = 'Сервер недоступен: ' + e.message;
+    } finally {
+      кнопка.disabled = false;
+      кнопка.textContent = 'Войти';
+    }
+  });
+
+  fetch('/api/session').then(r => r.json()).then(d => {
+    if (d && d.authenticated) location.href = адресПослеВхода();
+  }).catch(() => {});
+})();
+</script>
+</body>
+</html>
