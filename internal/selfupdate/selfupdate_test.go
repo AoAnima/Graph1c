@@ -221,6 +221,70 @@ func TestПланИСтатус(t *testing.T) {
 	}
 }
 
+func TestПовторЗапросаРелизаПриВременнойОшибке(t *testing.T) {
+	var вызовов atomic.Int32
+	сервер := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if вызовов.Add(1) == 1 {
+			http.Error(w, "temporary", http.StatusServiceUnavailable)
+			return
+		}
+		_ = json.NewEncoder(w).Encode(Релиз{Тег: "v20261222-0000"})
+	}))
+	defer сервер.Close()
+	клиент := &Клиент{
+		Репозиторий: "o/r", БазовыйURL: сервер.URL,
+		ЗадержкаПовтора: time.Millisecond,
+	}
+	релиз, ошибка := клиент.ПоследнийРелиз(context.Background())
+	if ошибка != nil {
+		t.Fatal(ошибка)
+	}
+	if релиз.Тег != "v20261222-0000" || вызовов.Load() != 2 {
+		t.Fatalf("тег=%q вызовов=%d", релиз.Тег, вызовов.Load())
+	}
+}
+
+func TestСлужбаСохраняетДоступноеОбновлениеПриСбое(t *testing.T) {
+	хеш := strings.Repeat("c", 64)
+	var сбой atomic.Bool
+	var сервер *httptest.Server
+	сервер = httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if сбой.Load() {
+			http.Error(w, "network down", http.StatusServiceUnavailable)
+			return
+		}
+		_ = json.NewEncoder(w).Encode(Релиз{
+			Тег: "v20261222-0000",
+			Активы: []Актив{{
+				ID: 7, Имя: "graph1c-20261222-0000.zip",
+				URL: сервер.URL + "/asset/7", Digest: "sha256:" + хеш,
+			}},
+		})
+	}))
+	defer сервер.Close()
+	служба := НоваяСлужба(ПараметрыСлужбы{
+		Версия: "20261221-1019",
+		Настройки: Настройки{
+			Репозиторий: "o/r", Авто: false,
+			БазовыйURLAPI: сервер.URL, ЗадержкаПовтора: time.Millisecond,
+		},
+		КаталогУстановки: t.TempDir(),
+	})
+	состояние, ошибка := служба.Проверить(context.Background())
+	if ошибка != nil || !состояние.Available || состояние.State != "available" {
+		t.Fatalf("первая проверка: состояние=%+v ошибка=%v", состояние, ошибка)
+	}
+	сбой.Store(true)
+	состояние, ошибка = служба.Проверить(context.Background())
+	if ошибка == nil {
+		t.Fatal("ожидалась ошибка проверки при 503")
+	}
+	if !состояние.Available || состояние.State != "available" ||
+		состояние.Latest != "20261222-0000" || состояние.Error == "" {
+		t.Fatalf("доступное обновление потеряно после сбоя: %+v", состояние)
+	}
+}
+
 func TestСлужбаПроверкаИЗапускОбновлятора(t *testing.T) {
 	хеш := strings.Repeat("b", 64)
 	var сервер *httptest.Server

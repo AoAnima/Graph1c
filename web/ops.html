@@ -1359,6 +1359,7 @@ async function проверитьОбновление() {
   try {
     const ответ = await запрос("/api/update/check", {method: "POST"});
     if (!ответ.ok) {
+      if (ответ.update) рисоватьОбновление(ответ.update);
       throw new Error(ответ.error || "не удалось проверить обновления");
     }
     if (ответ.update) рисоватьОбновление(ответ.update);

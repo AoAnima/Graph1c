@@ -27,6 +27,10 @@ import (
 	"time"
 )
 
+// ОшибкаСети оборачивает временные сетевые сбои при обращении к GitHub;
+// фоновая служба по ней делает более раннюю повторную попытку.
+var ОшибкаСети = errors.New("сетевая ошибка GitHub")
+
 const (
 	// РепозиторийПоУмолчанию — репозиторий, из релизов которого обновляется Graph1c.
 	РепозиторийПоУмолчанию = "AoAnima/Graph1c"
@@ -44,15 +48,16 @@ const (
 
 // Настройки — параметры проверки и установки обновлений.
 type Настройки struct {
-	Репозиторий    string        `json:"repo,omitempty"`
-	Токен          string        `json:"-"`
-	Авто           bool          `json:"auto"`
-	Интервал       time.Duration `json:"-"`
-	ИнтервалМинут  int           `json:"intervalMinutes,omitempty"`
-	РезервнаяКопия bool          `json:"backup"`
-	ХранитьКопий   int           `json:"backupKeep,omitempty"`
-	БазовыйURLAPI  string        `json:"-"`
-	UserAgent      string        `json:"-"`
+	Репозиторий     string        `json:"repo,omitempty"`
+	Токен           string        `json:"-"`
+	Авто            bool          `json:"auto"`
+	Интервал        time.Duration `json:"-"`
+	ИнтервалМинут   int           `json:"intervalMinutes,omitempty"`
+	РезервнаяКопия  bool          `json:"backup"`
+	ХранитьКопий    int           `json:"backupKeep,omitempty"`
+	БазовыйURLAPI   string        `json:"-"`
+	UserAgent       string        `json:"-"`
+	ЗадержкаПовтора time.Duration `json:"-"`
 }
 
 // НормализоватьНастройки подставляет разумные значения по умолчанию.
@@ -83,6 +88,9 @@ func НормализоватьНастройки(н Настройки) Нас�
 	н.БазовыйURLAPI = strings.TrimRight(strings.TrimSpace(н.БазовыйURLAPI), "/")
 	if н.БазовыйURLAPI == "" {
 		н.БазовыйURLAPI = APIПоУмолчанию
+	}
+	if н.ЗадержкаПовтора <= 0 {
+		н.ЗадержкаПовтора = 500 * time.Millisecond
 	}
 	return н
 }
@@ -248,11 +256,12 @@ func сравнитьЧастьВерсии(a, b string) int {
 
 // Клиент — минимальный клиент GitHub Releases API.
 type Клиент struct {
-	Репозиторий string
-	Токен       string
-	БазовыйURL  string
-	HTTP        *http.Client
-	UserAgent   string
+	Репозиторий     string
+	Токен           string
+	БазовыйURL      string
+	HTTP            *http.Client
+	UserAgent       string
+	ЗадержкаПовтора time.Duration
 }
 
 func (к *Клиент) базовыйURL() string {
@@ -268,6 +277,38 @@ func (к *Клиент) httpКлиент() *http.Client {
 		return к.HTTP
 	}
 	return &http.Client{Timeout: 60 * time.Second}
+}
+
+const попытокЗапроса = 3
+
+func (к *Клиент) задержкаПовтора() time.Duration {
+	if к.ЗадержкаПовтора > 0 {
+		return к.ЗадержкаПовтора
+	}
+	return 500 * time.Millisecond
+}
+
+func подождатьПередПовтором(ctx context.Context, задержка time.Duration) bool {
+	if задержка <= 0 {
+		задержка = 10 * time.Millisecond
+	}
+	таймер := time.NewTimer(задержка)
+	defer таймер.Stop()
+	select {
+	case <-ctx.Done():
+		return false
+	case <-таймер.C:
+		return true
+	}
+}
+
+// нужноПовторить возвращает true для обрывов соединения и временных ответов
+// GitHub (5xx, 429). Ошибки авторизации и 404 не повторяются.
+func нужноПовторить(статус int, ошибка error) bool {
+	if ошибка != nil {
+		return true
+	}
+	return статус == http.StatusTooManyRequests || статус >= 500
 }
 
 func (к *Клиент) репозиторий() (string, error) {
@@ -322,6 +363,7 @@ func ошибкаGitHub(resp *http.Response, тело []byte, токенЗада
 }
 
 // ПоследнийРелиз запрашивает последний опубликованный релиз репозитория.
+// Временные обрывы соединения и ответы 5xx/429 повторяются несколько раз.
 func (к *Клиент) ПоследнийРелиз(ctx context.Context) (Релиз, error) {
 	var релиз Релиз
 	репо, ошибка := к.репозиторий()
@@ -329,30 +371,52 @@ func (к *Клиент) ПоследнийРелиз(ctx context.Context) (Ре�
 		return релиз, ошибка
 	}
 	адрес := к.базовыйURL() + "/repos/" + репо + "/releases/latest"
-	req, ошибка := http.NewRequestWithContext(ctx, http.MethodGet, адрес, nil)
-	if ошибка != nil {
-		return релиз, fmt.Errorf("запрос релиза: %w", ошибка)
+	var последняяОшибка error
+	for попытка := 1; попытка <= попытокЗапроса; попытка++ {
+		req, ошибкаЗапроса := http.NewRequestWithContext(ctx, http.MethodGet, адрес, nil)
+		if ошибкаЗапроса != nil {
+			return релиз, fmt.Errorf("запрос релиза: %w", ошибкаЗапроса)
+		}
+		к.добавитьЗаголовки(req, "application/vnd.github+json")
+		resp, ошибкаЗапроса := к.httpКлиент().Do(req)
+		if ошибкаЗапроса != nil {
+			последняяОшибка = ошибкаЗапроса
+			if попытка < попытокЗапроса && ctx.Err() == nil &&
+				подождатьПередПовтором(ctx, к.задержкаПовтора()*time.Duration(попытка)) {
+				continue
+			}
+			return релиз, fmt.Errorf("%w: запрос релиза GitHub: %w", ОшибкаСети, ошибкаЗапроса)
+		}
+		тело, ошибкаЧтения := io.ReadAll(io.LimitReader(resp.Body, 4<<20))
+		_ = resp.Body.Close()
+		if ошибкаЧтения != nil {
+			последняяОшибка = ошибкаЧтения
+			if попытка < попытокЗапроса && ctx.Err() == nil &&
+				подождатьПередПовтором(ctx, к.задержкаПовтора()*time.Duration(попытка)) {
+				continue
+			}
+			return релиз, fmt.Errorf("%w: чтение ответа GitHub: %w", ОшибкаСети, ошибкаЧтения)
+		}
+		if resp.StatusCode != http.StatusOK {
+			ошибкаGit := ошибкаGitHub(resp, тело, strings.TrimSpace(к.Токен) != "")
+			if нужноПовторить(resp.StatusCode, nil) && попытка < попытокЗапроса && ctx.Err() == nil &&
+				подождатьПередПовтором(ctx, к.задержкаПовтора()*time.Duration(попытка)) {
+				continue
+			}
+			return релиз, ошибкаGit
+		}
+		if ошибка := json.Unmarshal(тело, &релиз); ошибка != nil {
+			return релиз, fmt.Errorf("разбор ответа GitHub: %w", ошибка)
+		}
+		if релиз.Черновик {
+			return релиз, fmt.Errorf("последний релиз — черновик, обновляться на него нельзя")
+		}
+		return релиз, nil
 	}
-	к.добавитьЗаголовки(req, "application/vnd.github+json")
-	resp, ошибка := к.httpКлиент().Do(req)
-	if ошибка != nil {
-		return релиз, fmt.Errorf("запрос релиза GitHub: %w", ошибка)
+	if последняяОшибка != nil {
+		return релиз, fmt.Errorf("%w: %v", ОшибкаСети, последняяОшибка)
 	}
-	defer resp.Body.Close()
-	тело, ошибка := io.ReadAll(io.LimitReader(resp.Body, 4<<20))
-	if ошибка != nil {
-		return релиз, fmt.Errorf("чтение ответа GitHub: %w", ошибка)
-	}
-	if resp.StatusCode != http.StatusOK {
-		return релиз, ошибкаGitHub(resp, тело, strings.TrimSpace(к.Токен) != "")
-	}
-	if ошибка := json.Unmarshal(тело, &релиз); ошибка != nil {
-		return релиз, fmt.Errorf("разбор ответа GitHub: %w", ошибка)
-	}
-	if релиз.Черновик {
-		return релиз, fmt.Errorf("последний релиз — черновик, обновляться на него нельзя")
-	}
-	return релиз, nil
+	return релиз, fmt.Errorf("не удалось запросить релиз GitHub")
 }
 
 // АктивПакета выбирает ZIP-архив релиза. Предпочтение отдаётся имени с graph1c.
@@ -425,24 +489,40 @@ func (к *Клиент) скачатьВПамять(ctx context.Context, а А�
 	if адрес == "" {
 		return nil, fmt.Errorf("у актива %q нет URL", а.Имя)
 	}
-	req, ошибка := http.NewRequestWithContext(ctx, http.MethodGet, адрес, nil)
-	if ошибка != nil {
-		return nil, ошибка
+	for попытка := 1; попытка <= попытокЗапроса; попытка++ {
+		req, ошибкаЗапроса := http.NewRequestWithContext(ctx, http.MethodGet, адрес, nil)
+		if ошибкаЗапроса != nil {
+			return nil, ошибкаЗапроса
+		}
+		к.добавитьЗаголовки(req, "application/octet-stream")
+		resp, ошибкаЗапроса := к.httpКлиент().Do(req)
+		if ошибкаЗапроса != nil {
+			if попытка < попытокЗапроса && ctx.Err() == nil &&
+				подождатьПередПовтором(ctx, к.задержкаПовтора()*time.Duration(попытка)) {
+				continue
+			}
+			return nil, fmt.Errorf("%w: %w", ОшибкаСети, ошибкаЗапроса)
+		}
+		тело, ошибкаЧтения := io.ReadAll(io.LimitReader(resp.Body, лимит))
+		_ = resp.Body.Close()
+		if ошибкаЧтения != nil {
+			if попытка < попытокЗапроса && ctx.Err() == nil &&
+				подождатьПередПовтором(ctx, к.задержкаПовтора()*time.Duration(попытка)) {
+				continue
+			}
+			return nil, fmt.Errorf("%w: чтение ответа GitHub: %w", ОшибкаСети, ошибкаЧтения)
+		}
+		if resp.StatusCode != http.StatusOK {
+			ошибкаGit := ошибкаGitHub(resp, тело, strings.TrimSpace(к.Токен) != "")
+			if нужноПовторить(resp.StatusCode, nil) && попытка < попытокЗапроса && ctx.Err() == nil &&
+				подождатьПередПовтором(ctx, к.задержкаПовтора()*time.Duration(попытка)) {
+				continue
+			}
+			return nil, ошибкаGit
+		}
+		return тело, nil
 	}
-	к.добавитьЗаголовки(req, "application/octet-stream")
-	resp, ошибка := к.httpКлиент().Do(req)
-	if ошибка != nil {
-		return nil, ошибка
-	}
-	defer resp.Body.Close()
-	тело, ошибка := io.ReadAll(io.LimitReader(resp.Body, лимит))
-	if ошибка != nil {
-		return nil, ошибка
-	}
-	if resp.StatusCode != http.StatusOK {
-		return nil, ошибкаGitHub(resp, тело, strings.TrimSpace(к.Токен) != "")
-	}
-	return тело, nil
+	return nil, fmt.Errorf("не удалось скачать актив %q", а.Имя)
 }
 
 // СкачатьАктив скачивает актив в файл и возвращает его SHA256 в hex.
@@ -451,37 +531,57 @@ func (к *Клиент) СкачатьАктив(ctx context.Context, а Акт�
 	if адрес == "" {
 		return "", fmt.Errorf("у актива %q нет URL", а.Имя)
 	}
-	req, ошибка := http.NewRequestWithContext(ctx, http.MethodGet, адрес, nil)
-	if ошибка != nil {
-		return "", ошибка
-	}
-	к.добавитьЗаголовки(req, "application/octet-stream")
-	resp, ошибка := к.httpКлиент().Do(req)
-	if ошибка != nil {
-		return "", fmt.Errorf("скачивание %s: %w", а.Имя, ошибка)
-	}
-	defer resp.Body.Close()
-	if resp.StatusCode != http.StatusOK {
-		тело, _ := io.ReadAll(io.LimitReader(resp.Body, 64<<10))
-		return "", ошибкаGitHub(resp, тело, strings.TrimSpace(к.Токен) != "")
-	}
 	if ошибка := os.MkdirAll(filepath.Dir(путь), 0o755); ошибка != nil {
 		return "", fmt.Errorf("каталог загрузки: %w", ошибка)
 	}
-	файл, ошибка := os.Create(путь)
-	if ошибка != nil {
-		return "", fmt.Errorf("создание файла загрузки: %w", ошибка)
+	for попытка := 1; попытка <= попытокЗапроса; попытка++ {
+		req, ошибкаЗапроса := http.NewRequestWithContext(ctx, http.MethodGet, адрес, nil)
+		if ошибкаЗапроса != nil {
+			return "", ошибкаЗапроса
+		}
+		к.добавитьЗаголовки(req, "application/octet-stream")
+		resp, ошибкаЗапроса := к.httpКлиент().Do(req)
+		if ошибкаЗапроса != nil {
+			if попытка < попытокЗапроса && ctx.Err() == nil &&
+				подождатьПередПовтором(ctx, к.задержкаПовтора()*time.Duration(попытка)) {
+				continue
+			}
+			return "", fmt.Errorf("%w: скачивание %s: %w", ОшибкаСети, а.Имя, ошибкаЗапроса)
+		}
+		if resp.StatusCode != http.StatusOK {
+			тело, _ := io.ReadAll(io.LimitReader(resp.Body, 64<<10))
+			_ = resp.Body.Close()
+			ошибкаGit := ошибкаGitHub(resp, тело, strings.TrimSpace(к.Токен) != "")
+			if нужноПовторить(resp.StatusCode, nil) && попытка < попытокЗапроса && ctx.Err() == nil &&
+				подождатьПередПовтором(ctx, к.задержкаПовтора()*time.Duration(попытка)) {
+				continue
+			}
+			return "", ошибкаGit
+		}
+		файл, ошибкаФайла := os.Create(путь)
+		if ошибкаФайла != nil {
+			_ = resp.Body.Close()
+			return "", fmt.Errorf("создание файла загрузки: %w", ошибкаФайла)
+		}
+		хеш := sha256.New()
+		_, ошибкаКопии := io.Copy(io.MultiWriter(файл, хеш), resp.Body)
+		ошибкаЗакрытия := файл.Close()
+		_ = resp.Body.Close()
+		if ошибкаКопии != nil {
+			_ = os.Remove(путь)
+			if попытка < попытокЗапроса && ctx.Err() == nil &&
+				подождатьПередПовтором(ctx, к.задержкаПовтора()*time.Duration(попытка)) {
+				continue
+			}
+			return "", fmt.Errorf("%w: скачивание %s: %w", ОшибкаСети, а.Имя, ошибкаКопии)
+		}
+		if ошибкаЗакрытия != nil {
+			_ = os.Remove(путь)
+			return "", fmt.Errorf("запись %s: %w", а.Имя, ошибкаЗакрытия)
+		}
+		return hex.EncodeToString(хеш.Sum(nil)), nil
 	}
-	хеш := sha256.New()
-	_, ошибкаКопии := io.Copy(io.MultiWriter(файл, хеш), resp.Body)
-	ошибкаЗакрытия := файл.Close()
-	if ошибкаКопии != nil {
-		return "", fmt.Errorf("скачивание %s: %w", а.Имя, ошибкаКопии)
-	}
-	if ошибкаЗакрытия != nil {
-		return "", fmt.Errorf("запись %s: %w", а.Имя, ошибкаЗакрытия)
-	}
-	return hex.EncodeToString(хеш.Sum(nil)), nil
+	return "", fmt.Errorf("не удалось скачать %s", а.Имя)
 }
 
 // РаспаковатьZipБезопасно распаковывает архив, отвергая абсолютные пути,
